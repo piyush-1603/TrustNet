@@ -9,3 +9,5 @@ venv/
 # generated demo networks; examples/ holds the committed copy
 /network/
 /out/
+# private signing keys
+*.key

@@ -12,7 +12,7 @@ Hacktoberfest 2026 Hack Day, Sonipat · Team Sophons · Problem 7
 - [ ] `cd TrustNet && source .venv/bin/activate`
 - [ ] `python -m trustnet simulate --projects 30 --seed 42` — confirm it finishes
 - [ ] `ollama list` — confirm `nomic-embed-text` is listed (Ollama must be running: `ollama serve`)
-- [ ] `python -m trustnet advisory --as proj-01 --out advisory.json` — creates the file used in 3f
+- [ ] `python -m trustnet keygen --as proj-01 --key proj-01.key`, then `python -m trustnet advisory --as proj-01 --key proj-01.key --out advisory.json` — creates the file used in 3f
 - [ ] Open the HTML report in a browser tab (generated in the step above)
 - [ ] Font size in terminal ≥ 18pt, browser zoom ≥ 125%
 - [ ] Have `examples/` folder open in a second tab as backup
@@ -151,7 +151,8 @@ campaign-...  [FLAGGED]  score=1.00
 ### 3f. Evidence travels, authority does not (4:30 – 5:15)
 
 ```bash
-python -m trustnet advisory --as proj-01 --out advisory.json
+python -m trustnet keygen --as proj-01 --key proj-01.key
+python -m trustnet advisory --as proj-01 --key proj-01.key --out advisory.json
 python -m trustnet evaluate --as proj-02 --pr pr-151 --no-local-detection
 python -m trustnet evaluate --as proj-02 --pr pr-151 --no-local-detection --advisory advisory.json
 python -m trustnet evaluate --as proj-03 --pr pr-151 --no-local-detection --advisory advisory.json

@@ -78,8 +78,9 @@ Collect all projects **Pⱼ** that denounce **A** where `T(V, Pⱼ) ≥ 0.25`.
 Take the top **3** by trust value.
 
 Apply modifiers before inserting into formula:
-- Denounce has no `evidence_url` → multiply by **0.5** (`policy.json: trust.no_evidence_factor`); record `"halved: no evidence link"`
+- Denounce has no `evidence_url` and is not the viewer's own → multiply by **0.5** (`policy.json: trust.no_evidence_factor`); record `"halved: no evidence link"`
 - Denounce is expired (`expires` date is in the past) → **skip entirely**; record `"ignored: expired"`
+- Record is dated after the evaluation time → **skip entirely**; same for vouches
 - Source project has `T < 0.25` → **skip entirely**; record `"ignored: source not trusted"`
 
 ```
@@ -99,8 +100,9 @@ If `b + d > 1`, `u = 0`. `b` and `d` are reported and used as computed; they are
 ## 3. Decision Rule
 
 ```
-if   in_campaign:            → HOLD
+if   in_text_campaign and b < 0.5, or behavior flag and b < 0.5: → HOLD
 elif d ≥ 0.5 and d > b:     → HOLD
+elif in_text_campaign:       → PROVISIONAL   (vouched, so possibly framed or taken over: a person checks)
 elif b ≥ 0.5:               → ACCEPT
 else:                        → PROVISIONAL
 ```
@@ -178,7 +180,8 @@ a slow spammer, or many accounts that each send one different PR are not caught.
 
 ### Step 2 — Cluster filters
 
-A cluster is a **campaign candidate** only if ALL four conditions hold:
+A group of similar PRs is searched with a sliding window, so one early copy or a slightly longer campaign does not
+hide the dense part. The part that counts is every PR inside some window where ALL four conditions hold:
 
 | Condition | Threshold | `policy.json` key |
 |---|---|---|
@@ -186,6 +189,15 @@ A cluster is a **campaign candidate** only if ALL four conditions hold:
 | Distinct projects | ≥ 5 | `campaigns.min_projects` |
 | Time window | ≤ 6 hours | `campaigns.window_hours` |
 | Young authors (account < 14 days at PR time) | ≥ 70% | `campaigns.min_young_share` |
+
+Two variations make evasion more expensive:
+
+- **Slow window.** The same test over 72 hours (`campaigns.slow_window_hours`) with twice the PRs and projects
+  (`campaigns.slow_factor`).
+- **New accounts alone.** If the young share is too low, the new accounts are tested by themselves and need at least
+  5 distinct authors (`campaigns.min_young_authors`). Mixing in aged accounts therefore does not switch detection off.
+
+`trustnet benchmark` measures both, with the cases that still get through.
 
 ### Step 3 — Campaign score
 
@@ -247,16 +259,25 @@ The card lists up to three projects the viewer trusts at least that much, strong
 
 `trustnet advisory --as PROJ` writes `{format: "trustnet-advisory/1", issuer, issued_at, policy_hash,
 campaigns: [{id, authors, pr_ids, projects, score, evidence, embedding_used}]}` for the flagged campaigns only.
-No PR text is published. When another project passes the file to `evaluate --advisory`, the engine computes
-`T = project_trust(viewer, issuer)`. If `T ≥ trust.min_trust` and the PR author is listed, the decision is
-HOLD with the issuer and trust path as the reason. If not, the advisory is ignored and the output says
-`ignored: advisory from <issuer> (source not trusted)`.
+No PR text is published. The file is signed with Ed25519 over its canonical JSON (sorted keys, no spaces, without the
+`signature` field), using a key from `trustnet keygen`. The issuer's public key is `public_key` in its project record.
+
+When another project imports the file, the engine ignores it, and says why, unless all of these hold:
+
+1. `T = project_trust(viewer, issuer) ≥ trust.min_trust`
+2. the issuer publishes a public key and the signature matches it
+3. it is at most `advisory.max_age_days` (30) old
+
+A valid advisory that lists the author is a denounce with evidence: strength `vouch_weight × T`, combined with other
+denounces as in section 2. An advisory and a denounce from the same project count once, at the stronger value. So an
+issuer trusted at 0.63 or more can hold an unvouched account, and one trusted at 0.3 cannot override a strong vouch.
 
 ---
 
 ## 9. Cost of vouching for campaign accounts
 
-Let `F` be every account flagged by a local campaign or listed in an advisory from a trusted issuer.
+Let `F` be every account flagged by a local campaign or listed in a valid advisory whose issuer is trusted enough to
+hold someone on its own (`vouch_weight × T ≥ 0.5`).
 When evaluating author `A ∉ F`, any voucher project that also vouched for some account in `F` has its
 contribution multiplied by `trust.flagged_endorser_factor` (0.5) and the output lists
 `discounted: <project> also vouched for a flagged campaign account`. This lowers belief; it never

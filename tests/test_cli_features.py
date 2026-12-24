@@ -29,18 +29,26 @@ def evaluate(network, viewer, pr, *extra):
     return json.loads(result.stdout)
 
 
-def test_advisory_is_written_and_lists_the_campaign_accounts(network, tmp_path):
+@pytest.fixture(scope="module")
+def key(network, tmp_path_factory):
+    path = tmp_path_factory.mktemp("keys") / "proj-01.key"
+    result = run("keygen", "--as", "proj-01", "--network", str(network), "--key", str(path))
+    assert result.returncode == 0 and path.read_text().strip() not in result.stdout
+    return str(path)
+
+
+def test_advisory_is_written_and_lists_the_campaign_accounts(network, key, tmp_path):
     out = tmp_path / "adv.json"
-    result = run("advisory", "--as", "proj-01", "--network", str(network), "--out", str(out), "--no-embeddings")
+    result = run("advisory", "--as", "proj-01", "--key", key, "--network", str(network), "--out", str(out), "--no-embeddings")
     assert result.returncode == 0, result.stderr
     data = json.loads(out.read_text())
     assert data["format"] == "trustnet-advisory/1" and data["issuer"] == "proj-01"
     assert data["campaigns"] and "bot-00" in data["campaigns"][0]["authors"]
 
 
-def test_an_advisory_holds_only_where_the_issuer_is_trusted(network, tmp_path):
+def test_an_advisory_holds_only_where_the_issuer_is_trusted(network, key, tmp_path):
     out = tmp_path / "adv.json"
-    run("advisory", "--as", "proj-01", "--network", str(network), "--out", str(out), "--no-embeddings")
+    run("advisory", "--as", "proj-01", "--key", key, "--network", str(network), "--out", str(out), "--no-embeddings")
     base = ("--no-local-detection",)
     assert evaluate(network, "proj-02", "pr-151", *base)["decision"] == "PROVISIONAL"
     trusted = evaluate(network, "proj-02", "pr-151", *base, "--advisory", str(out))
@@ -90,3 +98,16 @@ def test_ablation_command_never_flags_the_reworded_campaign_without_the_model():
         assert data["model_on"]["flagged"] and data["honest_flagged_with_model"] == []
     else:
         assert data["model_on"] is None
+
+
+def test_a_mistyped_project_is_an_error_not_an_answer(network):
+    for command in (("evaluate", "--pr", "pr-042", "--as"), ("report", "--out", str(network / "r.html"), "--viewer")):
+        result = run(*command, "typo", "--network", str(network), "--no-embeddings")
+        assert result.returncode == 1 and "project 'typo' not found" in result.stderr
+
+
+def test_a_bad_key_is_reported_before_the_scan(network, tmp_path):
+    bad = tmp_path / "bad.key"
+    bad.write_text("nope")
+    result = run("advisory", "--as", "proj-01", "--key", str(bad), "--network", str(network))
+    assert result.returncode == 1 and "cannot use key" in result.stderr

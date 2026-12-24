@@ -74,7 +74,7 @@ def test_campaign_gates(contract, case):
         for pr in net.prs:
             pr.project = 'one-project'
     elif case == 'late':
-        net = network(span_hours=6.01)
+        net = network(span_hours=400)  # 20 PRs over 17 days: too thin for either window
     elif case == 'old':
         net = network(old=True)
     elif case == 'missing':

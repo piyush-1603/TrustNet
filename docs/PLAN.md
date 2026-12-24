@@ -107,6 +107,9 @@ Append a line when a decision changes. Shaurya edits this.
 - Examples are generated only with real Ollama and `nomic-embed-text`; `examples/make_examples.sh` refuses to run otherwise (a stand-in server was removed because it falsely reported the model).
 - Embedding model: `nomic-embed-text` via Ollama, pending a mentor answer on whether the organizers allow it. If not allowed, change `HACKATHON.md` and the code together.
 
+- After the hackathon (full list in `docs/ROADMAP.md`). Contract additions, all optional or additive: `Project.public_key`, `models.handle_key`, policy keys `campaigns.slow_window_hours`, `slow_factor`, `min_young_authors` and section `advisory`. Behavior changes: advisories must be signed and weigh as a denounce (they were an automatic HOLD); a vouched member of a text campaign is PROVISIONAL (was HOLD) because PR text can be copied to frame someone; a project's own denounce needs no evidence link.
+- `trustnet github` reads real repositories and never writes to them.
+
 ## Open questions
 
 - Input format of the organizers' simulated network (ask a mentor; our loader reads our own JSON).

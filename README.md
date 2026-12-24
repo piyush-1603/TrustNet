@@ -10,16 +10,23 @@ their **own point of view** — what to do with a contributor, and detect coordi
 campaigns across projects. A contributor with no history is treated as **unknown**, never
 as distrusted.
 
+**On a real pull request**, read-only and without any TrustNet server:
+
+```bash
+python -m trustnet github --repo ghostty-org/ghostty --pr <number>
+```
+
 **Results at a glance** (simulated network, seed 42, reproducible with the commands below)
 
 | | |
 |---|---|
 | Simulated network | 39 projects, 238 accounts, 217 PRs, with planted attacks and 15 newcomers |
-| Planted spam campaign | 38 PRs from 20 new accounts across 25 projects found, with the open model on (36 found with keyword matching only) |
+| Planted spam campaign | 38 PRs from 20 new accounts across 25 projects: 36 found with keyword matching, 38 with the open model (hackathon run) |
 | Reworded spam (`ablation`) | 12 of 12 found with the model on, 0 found with it off; 0 of 30 ordinary PRs flagged |
 | Attack lab (`lab`) | 4 of 5 attacks defended; the 5th (a compromised trusted project) is a failing control, reported as such |
 | Newcomers | No history means PROVISIONAL (human review), never HOLD |
-| Tests | 213 pass in CI (1 more needs Ollama); every command in this README is exercised |
+| Attacks on our own detector | 13 bugs found and fixed after the hackathon, each now a test ([list](docs/ROADMAP.md)) |
+| Tests | 262 pass without Ollama or internet (1 more needs Ollama) |
 
 All figures come from synthetic data. They are regression results, not evidence of general attack resistance.
 
@@ -35,8 +42,8 @@ All figures come from synthetic data. They are regression results, not evidence 
 3. **Brigading does nothing.** Denounces from projects you do not trust are ignored and listed. A
    denounce without evidence counts half; an expired one counts zero.
 4. **Evidence travels, authority does not.** A project that finds a spam campaign publishes an
-   advisory file. Another project imports it, and it only counts if that project already trusts the
-   issuer. A fake project cannot get anyone held.
+   advisory file signed with its own key. Another project imports it, and it counts only if the signature
+   matches, it is recent, and that project already trusts the issuer. It weighs as much as a denounce, no more.
 5. **Vouching for spam costs you.** If a project vouched for an account that is later flagged in a
    campaign, its other vouches count half. Projects that merely received the spam are not penalised.
 6. **A real open model, kept in its place.** `nomic-embed-text` (via Ollama) catches heavily reworded spam
@@ -56,6 +63,7 @@ All figures come from synthetic data. They are regression results, not evidence 
 - [What makes TrustNet different](#what-makes-trustnet-different)
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Use it on GitHub](#use-it-on-github)
 - [Commands](#commands)
 - [Input data format](#input-data-format)
 - [Design decisions](#design-decisions)
@@ -77,7 +85,7 @@ All figures come from synthetic data. They are regression results, not evidence 
 git clone https://github.com/piyush-1603/TrustNet.git
 cd TrustNet
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt       # or: pip install .   which also adds a `trustnet` command
 ```
 
 To enable the `nomic-embed-text` embedding path (optional but recommended for the demo):
@@ -106,7 +114,8 @@ python -m trustnet evaluate --as proj-01 --pr pr-042
 python -m trustnet campaigns
 
 # 3b. Share what one project found, and let another project use it
-python -m trustnet advisory --as proj-01 --out advisory.json
+python -m trustnet keygen --as proj-01 --key proj-01.key
+python -m trustnet advisory --as proj-01 --key proj-01.key --out advisory.json
 python -m trustnet evaluate --as proj-02 --pr pr-151 --no-local-detection --advisory advisory.json
 
 # 3c. What does the open model add? Same reworded campaign, model off vs on
@@ -118,12 +127,50 @@ python -m trustnet fanout
 # 4. Run the adversarial lab (naive vs defended comparison)
 python -m trustnet lab
 
+# 4b. Measure the campaign detector on attack variants, including the ones it loses
+python -m trustnet benchmark --no-embeddings
+
 # 5. Write a self-contained HTML report (report.html)
 python -m trustnet report
 ```
 
 `simulate`, `evaluate`, `campaigns`, `lab`, `ablation` and `fanout` also accept `--json` for machine-readable output.
 Committed outputs of a real run (with the model) are in [`examples/`](examples/); regenerate them with `bash examples/make_examples.sh`.
+
+---
+
+## Use it on GitHub
+
+A project takes part by adding files to its own repository. There is nothing to sign up for.
+
+| File | Content |
+|---|---|
+| `.github/trustnet.json` | `{"trusts": [{"project": "owner/repo", "weight": 0.9}], "public_key": "..."}` |
+| `.github/VOUCHED.td` | Vouches and denounces in the [Vouch](https://github.com/mitchellh/vouch) format that Ghostty uses |
+| `.github/trustnet-advisory.json` | Optional: your latest signed campaign advisory |
+
+Then add a workflow. The result appears on the run's summary page.
+
+```yaml
+on:
+  pull_request_target:
+    types: [opened, reopened]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  trustnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: piyush-1603/TrustNet@main
+```
+
+- **It only reads.** It never comments, labels, closes or blocks; a person decides.
+- **It never runs the pull request's code.** Trust files are read from the default branch, which the PR's author does not control.
+- **It says what it could not check.** If GitHub does not answer, the result lists the missing check instead of
+  treating it as "nothing found".
+- It follows trust links for up to 3 steps and 50 projects, looks at the author's public PRs within 6 hours of this one,
+  and with `--scan` also reads recent PRs of up to 20 trusted projects. Set `GITHUB_TOKEN` for `--scan`.
 
 ---
 
@@ -135,8 +182,11 @@ Committed outputs of a real run (with the model) are in [`examples/`](examples/)
 | `evaluate --as PROJ --pr ID` | Evaluates PR `ID` from project `PROJ`'s viewpoint |
 | `evaluate ... --advisory FILE` | Also imports a campaign advisory; honored only if its issuer is trusted. Repeatable. |
 | `evaluate ... --no-local-detection` | Skips the local detector, to show what an imported advisory alone does |
+| `github --repo OWNER/REPO --pr N` | Evaluates a real pull request; `--scan` also looks for campaigns in the trusted projects |
 | `campaigns` | Clusters near-duplicate PRs and flags coordinated campaigns |
-| `advisory --as PROJ --out FILE` | Publishes the flagged campaigns as a shareable advisory file |
+| `keygen --key FILE [--as PROJ]` | Creates a signing key; `--as` adds the public half to that project's record |
+| `advisory --as PROJ --key FILE --out FILE` | Publishes the flagged campaigns as a signed advisory file |
+| `benchmark` | Measures the campaign detector on 10 attack variants and 5 honest look-alikes |
 | `fanout` | Three people, ten different PRs each: shows the text-independent behavior flag and the vouch override |
 | `ablation` | Same reworded campaign with the model off and on: shows what the model adds |
 | `lab` | Runs five synthetic attack scenarios (four defended, one failing control); prints naive vs defended decisions |
@@ -150,7 +200,7 @@ TrustNet reads a folder of plain JSON files (a full description is in [`docs/PLA
 
 ```
 network/
-  projects/<id>.json   id, name, trusts [{project, weight}], vouches [{handle, date, evidence_url}],
+  projects/<id>.json   id, name, public_key, trusts [{project, weight}], vouches [{handle, date, evidence_url}],
                        denounces [{handle, reason_code, evidence_url, date, expires}]
   accounts.json        [{handle, created_at}]
   prs.json             [{id, project, author, created_at, title, body, diff_text}]
@@ -193,7 +243,8 @@ Decision rule:
 - `d ≥ 0.5` and `d > b` → **HOLD**
 - `b ≥ 0.5` → **ACCEPT**
 - otherwise → **PROVISIONAL** (review queue)
-- member of a flagged text campaign, or listed in an advisory from a trusted project → **HOLD**
+- member of a flagged text campaign → **HOLD**, or **PROVISIONAL** if trusted projects vouch strongly enough to ACCEPT
+- listed in a valid advisory from a trusted project → counts as a denounce with evidence from that project
 - flagged by the behavior alarm (see 8) → **HOLD**, unless trusted projects already vouch strongly enough to ACCEPT
 
 All thresholds live in `policy.json` and are our own defaults, tuned on our simulation.
@@ -202,7 +253,8 @@ All thresholds live in `policy.json` and are our own defaults, tuned on our simu
 
 Denounces from projects with trust `T < 0.25` from the viewer are **ignored entirely**
 and reported as `"ignored: source not trusted"` in the output. A denounce without an
-`evidence_url` counts at half weight. An expired denounce counts zero.
+`evidence_url` counts at half weight, except your own project's. An expired denounce counts zero, and so does one
+dated after the evaluation. Handles ignore case, as on GitHub.
 
 This means a brigade of fake projects denouncing an honest contributor has no effect as
 long as the viewer does not trust those projects.
@@ -230,7 +282,24 @@ title, description and a short view of its change (at most 1,500 characters) usi
 message share almost no words (keyword score about 0.1) but score about 0.8 to 0.9 with the model.
 `python -m trustnet ablation` shows it: the same 12 reworded PRs are missed with the model off and
 found with it on, with no ordinary PR flagged. The campaign detector then checks account ages,
-project spread and timing, which is much harder to evade than text matching alone.
+project spread and timing.
+
+How well that works, keyword matching only, five random networks per row (`trustnet benchmark --no-embeddings`).
+"Before" is the hackathon version on the same data:
+
+| Scenario | Spam found before | Spam found now |
+|---|---|---|
+| 38 near-identical PRs in 2 hours | 95% | 95% |
+| The same, plus one copy from the day before | 0% | 92% |
+| Spread over 10 hours | 0% | 95% |
+| 15 aged accounts mixed in | 0% | 86% |
+| Spread over 2 days | 0% | 56% |
+| Different text every time, 10 projects per account | 100% | 100% |
+| Spread over 10 days | 0% | 6% |
+| Only old accounts, only 4 projects, or every PR reworded | 0% | 0% |
+
+No honest PR was flagged in four of the five honest scenarios, before or now. The fifth is a workshop where 25
+beginners send the same text to 25 projects: all 25 are flagged, because it looks exactly like a campaign.
 
 Honest limits: the model's score threshold (0.80) was chosen on 42 hand-written descriptions, not a
 population; generic look-alike PRs (such as typo fixes) can score high, so similar text alone never
@@ -245,9 +314,10 @@ explainable.
 Two ways, both without a central server. First, every project's vouch and denounce lists are
 public files that other projects read, weighted by how much the reader trusts the owner.
 Second, a project that detects a campaign can publish an **advisory** (`trustnet advisory`):
-a small JSON file with the flagged accounts and the evidence. A project that imports it
-(`evaluate --advisory`) holds those accounts only if it already trusts the issuer; otherwise the
-advisory is ignored and says so.
+a small JSON file with the flagged accounts and the evidence, signed with the project's Ed25519 key. The public key
+is in the project's own record, so changing it there also revokes old advisories. A project that imports the file
+(`evaluate --advisory`) checks the signature and age (30 days at most), then weighs it by its trust in the issuer:
+trust of 0.63 or more is enough to hold an account nobody vouches for. Otherwise the output says why it was ignored.
 
 ### 8. What if the spammer writes a different PR every time?
 
@@ -272,10 +342,10 @@ defeats the defense: a project the viewer trusts directly that turns malicious.
 
 | Requirement (Problem 7) | Where it is covered |
 |---|---|
-| Public vouch and denounce records per project | `network/projects/<id>.json`, validated by `loaders.py` |
-| Projects exchange trust information | Trust edges between projects, plus campaign advisories (`advisory`, `--advisory`) |
+| Public vouch and denounce records per project | `.github/VOUCHED.td` on GitHub, or `network/projects/<id>.json`, both validated |
+| Projects exchange trust information | Trust edges between projects, plus signed campaign advisories (`keygen`, `advisory`, `--advisory`) |
 | Identify suspicious patterns across projects | Campaign detector (text similarity, project spread, time window, account age) and a text-independent fan-out flag for one new account across many projects |
-| Detect coordinated spam campaigns | `campaigns`; 38-PR planted campaign found with `nomic-embed-text` |
+| Detect coordinated spam campaigns | `campaigns`; `benchmark` measures ten ways to hide one |
 | No central authority | Decisions are computed per viewer from public files; advisories only count from trusted issuers |
 | Fair evaluation of new contributors | PROVISIONAL, never HOLD for lack of history; path-to-trust hint |
 | Do not exclude legitimate newcomers | 15 simulated newcomers: 0 HOLD; legitimate bulk bump not flagged |
@@ -289,7 +359,7 @@ defeats the defense: a project the viewer trusts directly that turns malicious.
 ## Testing
 
 ```bash
-pytest -q          # 213 tests, no Ollama or internet needed
+pytest -q          # 262 tests, no Ollama or internet needed
 ```
 
 CI runs the same command on every pull request (Python 3.11). Tests cover the trust formulas and every decision
@@ -303,22 +373,19 @@ skipped when Ollama is not running. The proof that the real model was used is in
 
 ## What is not built
 
-- **Vouch-file adapter:** A Ghostty-style `+handle` / `-handle` flat-file format is
-  sketched in the design but not implemented in the loader.
 - **A drawn trust graph and dark mode:** The HTML report is a searchable explorer (projects, PRs,
   decisions with trust paths, campaigns, lab fixtures). It does not draw a node-link graph and has one
   light theme.
-- **Real open-source data:** All networks are simulated or hand-crafted, because no public source
-  publishes trust links between projects. The loader reads plain files, so real data could be converted
-  to them, but we have not done so.
+- **Real-world accuracy:** `trustnet github` reads real projects, but every number here comes from simulated or
+  hand-made data. Few projects publish trust links yet, so there is no real network to measure.
 - **Collusion cap:** The design notes a stretch goal to cap how much two mutually-trusting
   projects can inflate each other's score. Not implemented.
 - **Cohort bursts:** many new accounts that each send a single, different PR to a different project are not
   detected. Only one account hitting many projects, or near-identical text, is.
 - **Extra lab scenarios:** The lab covers four attacks plus one failing control. Additional
   scenarios (e.g. gradual reputation laundering) are not included.
-- **Live GitHub integration:** TrustNet reads files, not GitHub. A GitHub Action or webhook that
-  produces the input files is the natural next step; it was not built.
+- **Slow or bought accounts:** campaigns spread over many days, or run from old accounts, mostly get through.
+  See the full list of limits in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **Calibrated thresholds:** All numbers in `policy.json` are our own defaults, tuned on our own
   simulation.
 
@@ -326,8 +393,8 @@ skipped when Ollama is not running. The proof that the real model was used is in
 
 ## Responsible use and AI disclosure
 
-- **Data:** only simulated and hand-made data. TrustNet reads files and never posts comments, issues or labels on real
-  projects. No secrets are stored in the repository.
+- **Data:** the repository holds only simulated and hand-made data. `trustnet github` reads public GitHub data for the PR
+  you name, stores nothing, and never posts comments, issues or labels. No secrets are stored in the repository.
 - **Decisions are triage, not verdicts:** nothing is auto-rejected. HOLD sends a PR to a human; a denounce needs
   evidence to count fully and can expire.
 - **Runtime model:** `nomic-embed-text` (open-weight), run locally through Ollama. It only supplies a similarity score.
@@ -343,7 +410,10 @@ trustnet/             Python package
   models.py           dataclasses: Project, Account, PR, Network, Decision, Campaign
   loaders.py          load_network(path) -> Network, load_policy() -> (policy, hash)
   trust.py            project_trust, evaluate_author, evaluate_pr, naive_score
-  advisory.py         build_advisory / load_advisory (campaign advisories)
+  advisory.py         build, sign, load and verify campaign advisories
+  github.py           evaluate a real pull request (read-only GitHub client)
+  vouchfile.py        reads Ghostty-style VOUCHED.td files
+  benchmark.py        campaign detector on 15 attack and look-alike scenarios
   similarity.py       TF-IDF + nomic-embed-text cosine similarity (batched, with fallback)
   campaigns.py        text-campaign detector and the text-independent behavior (fan-out) alarm
   ablation.py         same reworded campaign with the model off and on
@@ -353,11 +423,13 @@ trustnet/             Python package
   report.py           offline HTML report (searchable explorer)
   cli.py, __main__.py command-line interface (python -m trustnet)
 policy.json           every numeric threshold, with a hash printed in outputs
-tests/                213 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
+action.yml            GitHub Action wrapper around `trustnet github`
+tests/                262 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
                       fanout, lab, simulate, report, CLI, and four hand-made fixture networks
 docs/
   PLAN.md             build plan, data contract, decision log
   DESIGN.md           every formula and threshold, with the measured calibration table
+  ROADMAP.md          problem analysis, bugs found, known limits, next steps
   DEMO.md             8-minute demo script with fallbacks
   SLIDES.md           presentation outline
   MENTOR_NOTES.md     organizer Q&A (what was and was not answered)

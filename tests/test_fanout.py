@@ -96,12 +96,13 @@ def test_a_behavior_flag_does_not_cost_the_vouchers_anything():
     assert evaluate_pr(net, "V", pr("p9", author="alice"), [flag_for()]).belief == pytest.approx(0.8)
 
 
-def test_a_text_campaign_flag_still_costs_vouchers_and_still_holds():
+def test_a_text_campaign_flag_costs_vouchers_and_a_vouch_only_softens_it():
     text = Campaign(id="c", pr_ids=["p0"], projects=["a"], authors=["u"], score=1, flagged=True, evidence=[],
                     embedding_used=False)
     net = network(project("V", trusts={"P": 1.0}), project("P", vouches=["alice", "u"]))
     assert evaluate_pr(net, "V", pr("p9", author="alice"), [text]).belief == pytest.approx(0.4)
-    assert evaluate_pr(network(project("V", vouches=["u"])), "V", pr(), [text]).decision == "HOLD"
+    assert evaluate_pr(network(project("V", vouches=["u"])), "V", pr(), [text]).decision == "PROVISIONAL"
+    assert evaluate_pr(network(project("V")), "V", pr(), [text]).decision == "HOLD"
 
 
 # --- the demo ---------------------------------------------------------------------------------------

@@ -22,6 +22,11 @@ def parse_time(value):
     return value.astimezone(timezone.utc)
 
 
+def handle_key(handle):
+    """Comparison key for a handle: GitHub names ignore case, so 'BadGuy' and 'badguy' are one account."""
+    return handle.strip().lstrip("@").casefold()
+
+
 @dataclass
 class Trust:
     """A project's trust in another project: weight 0..1."""
@@ -52,6 +57,7 @@ class Project:
     trusts: list = field(default_factory=list)
     vouches: list = field(default_factory=list)
     denounces: list = field(default_factory=list)
+    public_key: str = None  # Ed25519 key (hex) that verifies this project's advisories
 
 
 @dataclass
