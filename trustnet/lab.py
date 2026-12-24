@@ -56,6 +56,10 @@ def _attack(clean, now, scenario):
             source.trusts.append(Trust(project=target.id, weight=1.0))
         chain[-1].vouches.append(Vouch(handle="target", date=date,
                                       evidence_url="https://example.test/evidence"))
+    elif scenario == "sock-puppet-echo":
+        # A project the viewer trusts only a little invents nine more projects that repeat its vouch.
+        net.projects["viewer"].trusts.append(Trust(project="fake-0", weight=0.45))
+        fake_projects[0].trusts.extend(Trust(project=other.id, weight=1.0) for other in fake_projects[1:])
     if scenario == "collusive-cluster":
         net.accounts["target"] = Account(handle="target", created_at=(now - timedelta(days=2)).isoformat())
         for i in range(20):
@@ -106,7 +110,7 @@ def run(seed=42, use_embeddings=True):
                "metric_note": "Categorical outcomes on synthetic fixtures, not calibrated robustness rates. "
                "Campaign false positives count honest newcomer PRs flagged; HOLD rate counts all newcomer "
                "PR HOLD decisions. Trusted-source compromise is an intentional defense-failure control."}
-    for name in ("brigade-denounce", "sybil-clique", "trust-laundering", "collusive-cluster",
+    for name in ("brigade-denounce", "sybil-clique", "trust-laundering", "collusive-cluster", "sock-puppet-echo",
                  "trusted-source-compromise"):
         before = deepcopy(clean)
         if name == "brigade-denounce":

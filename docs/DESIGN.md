@@ -35,25 +35,27 @@ Where:
 
 ### Algorithm
 
-Bounded best-path search (DFS, cycle-safe via visited set):
+One hop at a time, keeping only the best way to reach each project (`trust.trust_map`):
 
 ```
-function project_trust(net, viewer, target):
-    if viewer == target: return 1.0
-    best = 0.0
-    stack = [(viewer, 1.0, 0, [viewer])]    # (node, score, hops, path)
-    while stack:
-        node, score, hops, path = stack.pop()
-        if hops >= max_hops: continue
-        for edge in net.projects[node].trusts:
-            neighbour, w = edge.project, edge.weight
-            if neighbour in path: continue  # cycle guard
-            new_score = score * w * (hop_decay if hops > 0 else 1.0)
-            if new_score < min_trust: continue
-            if neighbour == target: best = max(best, new_score)
-            else: stack.append((neighbour, new_score, hops+1, path+[neighbour]))
+function trust_map(net, viewer):
+    best  = {viewer: 1.0}
+    layer = {viewer: 1.0}                       # best product of weights with exactly this many hops
+    for hops in 1 .. max_hops:
+        following = {}
+        for node, product in layer:
+            for edge in net.projects[node].trusts:
+                p = product * edge.weight
+                if p * decay^(hops-1) < min_trust: continue
+                best[edge.project]      = max(best[edge.project], p * decay^(hops-1))
+                following[edge.project] = max(following[edge.project], p)
+        layer = following
     return best
 ```
+
+A path through a loop never wins, because every extra hop lowers the value. The work grows with the number of links. The
+first version walked every path, which grows with links to the power of `max_hops`; both give the same answer on 8,248
+random comparisons.
 
 ---
 
@@ -63,22 +65,27 @@ Given viewer **V** evaluating author **A**:
 
 ### Vouching projects
 
-Collect all projects **Pᵢ** that vouch for **A** where `T(V, Pᵢ) ≥ 0.25`.
-Take the top **3** by trust value (`policy.json: trust.top_k`).
+Collect all projects **Pᵢ** that vouch for **A** where `T(V, Pᵢ) ≥ 0.25`, and group them by the first project on their
+path, their **gate** **G** (the viewer itself, or a project it trusts directly).
 
 ```
-b = 1 − ∏ᵢ (1 − vouch_weight × T(Pᵢ))
+value(G) = min( vouch_weight × T(G),  1 − ∏ (1 − vouch_weight × T(Pᵢ)) )     over the strongest 3 in the group
+b        = 1 − ∏ (1 − value(G))                                              over the strongest 3 gates
 ```
+
+(3 is `policy.json: trust.top_k`.) The `min` means that everything learned through one project counts for at most that
+project's own word. Otherwise a project trusted at 0.45 (own word: 0.36) could invent others, each worth 0.216, and reach
+0.61. The output says `capped: ...` when the limit applies. Projects that the viewer trusts directly still add up.
 
 `trust.vouch_weight = 0.8` (`policy.json`)
 
 ### Denouncing projects
 
 Collect all projects **Pⱼ** that denounce **A** where `T(V, Pⱼ) ≥ 0.25`.
-Take the top **3** by trust value.
+Group and limit them in the same way.
 
 Apply modifiers before inserting into formula:
-- Denounce has no `evidence_url` and is not the viewer's own → multiply by **0.5** (`policy.json: trust.no_evidence_factor`); record `"halved: no evidence link"`
+- Denounce has no `evidence_url` that is a web link and is not the viewer's own → multiply by **0.5** (`policy.json: trust.no_evidence_factor`); record `"halved: no evidence link"`
 - Denounce is expired (`expires` date is in the past) → **skip entirely**; record `"ignored: expired"`
 - Record is dated after the evaluation time → **skip entirely**; same for vouches
 - Source project has `T < 0.25` → **skip entirely**; record `"ignored: source not trusted"`
@@ -86,6 +93,12 @@ Apply modifiers before inserting into formula:
 ```
 d = 1 − ∏ⱼ (1 − vouch_weight × T(Pⱼ) × modifier)
 ```
+
+### One project speaks once
+
+If a project has both a vouch and an active denounce for the same person, only the newer one counts. If the dates are
+missing or equal, the denounce counts. Another project's vouch older than `trust.vouch_fresh_days` (730) is multiplied by
+`trust.stale_vouch_factor` (0.5); records without a date do not fade.
 
 ### Uncertainty
 
@@ -100,7 +113,8 @@ If `b + d > 1`, `u = 0`. `b` and `d` are reported and used as computed; they are
 ## 3. Decision Rule
 
 ```
-if   in_text_campaign and b < 0.5, or behavior flag and b < 0.5: → HOLD
+if   the viewer itself denounces A: → HOLD   (no number of vouches overrules it)
+elif in_text_campaign and b < 0.5, or behavior flag and b < 0.5: → HOLD
 elif d ≥ 0.5 and d > b:     → HOLD
 elif in_text_campaign:       → PROVISIONAL   (vouched, so possibly framed or taken over: a person checks)
 elif b ≥ 0.5:               → ACCEPT
@@ -123,6 +137,11 @@ For all PRs in the network, compute a pairwise similarity matrix.
 **What is compared.** Not the whole PR. `campaigns.pr_text()` builds a short text of at most 1,500
 characters: the title, the description, the changed file names, and the first 20 changed lines. A
 1,000-line change therefore cannot drown the description, and the model's work does not grow with PR size.
+
+**Only what a reader sees** (`visible.py`). HTML comments, tags and link definitions are removed by the CommonMark rules, links
+are cut to their site, invisible characters are dropped, and look-alike Cyrillic and Greek letters become Latin. Text that
+GitHub displays must stay, even if it resembles markup; otherwise a spammer could hide text from us instead of from the
+reader. A PR with nothing but a title that GitHub's editor wrote (`Update README.md`) is not compared at all.
 
 **TF-IDF cosine** (always available, scikit-learn):
 ```
@@ -278,8 +297,9 @@ issuer trusted at 0.63 or more can hold an unvouched account, and one trusted at
 
 Let `F` be every account flagged by a local campaign or listed in a valid advisory whose issuer is trusted enough to
 hold someone on its own (`vouch_weight × T ≥ 0.5`).
-When evaluating author `A ∉ F`, any voucher project that also vouched for some account in `F` has its
-contribution multiplied by `trust.flagged_endorser_factor` (0.5) and the output lists
+When evaluating author `A ∉ F`, any voucher project other than the viewer that also vouched for some account in `F` has its
+contribution multiplied by `trust.flagged_endorser_factor` (0.5), as is the limit for everything that arrives through it
+(section 2), and the output lists
 `discounted: <project> also vouched for a flagged campaign account`. This lowers belief; it never
 creates a HOLD by itself. Projects that only received campaign PRs are not affected. It is a heuristic:
 an honest project that vouched for one bot loses half the weight of its other vouches.
@@ -294,9 +314,11 @@ an honest project that vouched for one bot loses half the weight of its other vo
 | `trust.max_hops` | 3 | Maximum path length |
 | `trust.min_trust` | 0.25 | Paths below this are pruned |
 | `trust.vouch_weight` | 0.8 | Scales each vouch/denounce contribution |
-| `trust.top_k` | 3 | Max vouching/denouncing projects used |
+| `trust.top_k` | 3 | Max projects used per gate, and max gates used |
 | `trust.no_evidence_factor` | 0.5 | Denounce weight when no evidence_url |
 | `trust.flagged_endorser_factor` | 0.5 | Vouch weight multiplier for a project that also vouched for a flagged account |
+| `trust.vouch_fresh_days` | 730 | Age after which another project's vouch counts less |
+| `trust.stale_vouch_factor` | 0.5 | Weight multiplier for such a vouch |
 | `decision.hold_threshold` | 0.5 | d must reach this to trigger HOLD |
 | `decision.accept_threshold` | 0.5 | b must reach this to trigger ACCEPT |
 | `campaigns.similarity_threshold` | 0.85 | Minimum TF-IDF (keyword) similarity to link two PRs |

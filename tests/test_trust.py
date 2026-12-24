@@ -1,6 +1,9 @@
+from copy import deepcopy
+
 import pytest
 from trust_helpers import NOW, denounce, network, project
 
+from trustnet.loaders import load_policy
 from trustnet.models import Campaign, PR
 from trustnet.trust import evaluate_author, evaluate_pr, naive_score, project_trust
 
@@ -222,9 +225,10 @@ def test_no_hint_unless_the_author_is_provisional():
 
 
 def test_the_hint_says_so_when_no_trusted_project_exists():
-    # V already vouches, at half strength because it also vouched for a flagged account, and trusts nobody else.
-    net = network(project("V", vouches=["newbie", "bot"]), project("P"))
-    d = evaluate_author(net, "V", "newbie", now=NOW, flagged_handles={"bot"})
+    # A stricter policy, where V's own vouch is not enough and V trusts nobody else.
+    policy = deepcopy(load_policy()[0])
+    policy["trust"]["vouch_weight"], policy["decision"]["accept_threshold"] = 0.6, 0.7
+    d = evaluate_author(network(project("V", vouches=["newbie"]), project("P")), "V", "newbie", now=NOW, policy=policy)
     assert "no project V trusts that much has vouched yet" in d.next_steps[0]
 
 

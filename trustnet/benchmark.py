@@ -93,6 +93,30 @@ def _reworded(w):
     w.net.prs = [pr for pr in w.net.prs if pr not in w.spam]
 
 
+def _noise(w, words):
+    return " ".join("".join(w.rng.choices("abcdefghijklmnopqrstuvwxyz", k=7)) for _ in range(words))
+
+
+def _hidden_text(w):
+    """Each copy carries its own 60 random words in an HTML comment, which GitHub does not display."""
+    for pr in w.spam:
+        pr.body = f"<!-- {_noise(w, 60)} -->\n{pr.body}"
+
+
+def _lookalike_letters(w):
+    """Half of the words, chosen anew for each copy, use Cyrillic letters or contain an invisible character."""
+    swap = str.maketrans("aeopc", "\u0430\u0435\u043e\u0440\u0441")
+    for pr in w.spam:
+        pr.body = " ".join(w.rng.choice((word, word, word.translate(swap), word[:1] + "\u200b" + word[1:]))
+                           for word in pr.body.split(" "))
+
+
+def _visible_noise(w):
+    """The same 60 random words, but in plain sight."""
+    for pr in w.spam:
+        pr.body = f"{_noise(w, 60)}\n{pr.body}"
+
+
 def _different_text(w):
     """Four new accounts, ten projects each, and no two PRs share a word."""
     w.spam = []
@@ -111,6 +135,9 @@ SPAM_ROWS = {
     "spread over 2 days": _over_2_days,
     "15 aged accounts mixed in": _aged_decoys,
     "different text every time, 10 projects per account": _different_text,
+    "random hidden text in every copy": _hidden_text,
+    "look-alike letters and invisible characters": _lookalike_letters,
+    "60 random visible words in every copy": _visible_noise,
     "spread over 10 days": _over_10_days,
     "only old, bought accounts": _bought_accounts,
     "only 4 projects": _few_projects,
@@ -141,11 +168,16 @@ def _many_repo_workshop(w):
     w.send("student", 25, lambda i: ("Add my name to the contributors list", "My first pull request, from the workshop."), w.projects)
 
 
+def _default_titles(w):
+    w.send("web", 25, lambda i: ("Update README.md", ""), w.projects)
+
+
 HONEST_ROWS = {
     "ordinary traffic with 15 newcomers": _quiet,
     "one maintainer bumps 25 projects": _bulk_bump,
     "30 newcomers fix small typos": _small_fixes,
     "workshop: 25 beginners, one project": _one_repo_workshop,
+    "25 beginners keep GitHub's default title, 25 projects": _default_titles,
     "workshop: 25 beginners, same text, 25 projects": _many_repo_workshop,
 }
 

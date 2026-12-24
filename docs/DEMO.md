@@ -208,7 +208,7 @@ python -m trustnet lab
 
 **Say:**
 > "The lab evaluates synthetic regression scenarios comparing a naive
-> baseline against our defended system. Naive counting fails across all five
+> baseline against our defended system. Naive counting fails across all six
 > fixtures. TrustNet evaluates categorical decisions:
 >
 > 1. Brigade: ACCEPT stays ACCEPT — untrusted denounces are ignored.
@@ -216,8 +216,10 @@ python -m trustnet lab
 > 3. Trust laundering: PROVISIONAL stays PROVISIONAL — hops beyond 3 are pruned.
 > 4. Collusive PR swarm: PROVISIONAL moves to HOLD — campaign detector flags the coordinated ring.
 >
+> 5. Sock-puppet echo: PROVISIONAL stays PROVISIONAL — a weakly trusted project invents nine others, but they count for no more than its own word.
+>
 > And we are completely transparent about our boundary:
-> 5. Compromised trusted source: If a directly trusted partner is compromised,
+> 6. Compromised trusted source: If a directly trusted partner is compromised,
 > the author moves from PROVISIONAL to ACCEPT. The defense fails here until
 > evidence or denounces emerge. These are synthetic regression fixtures,
 > not general attack-resistance guarantees, and knowing the system's boundary is essential."
@@ -230,6 +232,7 @@ python -m trustnet lab
 | sybil-clique              | PROVISIONAL → ACCEPT | PROVISIONAL → PROVISIONAL | True             |
 | trust-laundering          | PROVISIONAL → ACCEPT | PROVISIONAL → PROVISIONAL | True             |
 | collusive-cluster         | PROVISIONAL → ACCEPT | PROVISIONAL → HOLD        | True             |
+| sock-puppet-echo          | PROVISIONAL → ACCEPT | PROVISIONAL → PROVISIONAL | True             |
 | trusted-source-compromise | PROVISIONAL → ACCEPT | PROVISIONAL → ACCEPT      | False (explicit limitation) |
 ```
 
@@ -251,7 +254,7 @@ open report.html        # macOS; use xdg-open on Linux
 > vouch, denounce and trust lists. Click any PR to see the decision, the trust
 > path behind it and the reasons, including 'ignored: source not trusted' for
 > fake denouncers. The campaign findings show the evidence, and the last
-> section shows the five attack fixtures, including the one we lose."
+> section shows the six attack fixtures, including the one we lose."
 
 **Then say:**
 > "The model we use is nomic-embed-text — open-weight, runs locally

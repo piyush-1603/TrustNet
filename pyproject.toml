@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trustnet"
-version = "0.2.0"
+version = "0.3.0"
 description = "Decentralized trust and spam-campaign detection for open-source pull requests"
 readme = "README.md"
 license = "MIT"

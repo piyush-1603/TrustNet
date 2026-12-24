@@ -1,5 +1,6 @@
 """Plain data classes shared by every TrustNet module (the contract in docs/PLAN.md)."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -19,12 +20,20 @@ def parse_time(value):
             raise ValueError(f"not an ISO-8601 timestamp: {value!r}") from exc
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+    try:
+        return value.astimezone(timezone.utc)
+    except OverflowError as exc:  # year 1 or 9999 with a time zone
+        raise ValueError(f"timestamp out of range: {value}") from exc
 
 
 def handle_key(handle):
     """Comparison key for a handle: GitHub names ignore case, so 'BadGuy' and 'badguy' are one account."""
     return handle.strip().lstrip("@").casefold()
+
+
+def is_link(value):
+    """True for a web link. Evidence counts only if a person can open it."""
+    return bool(value) and re.fullmatch(r"https?://[^\s/]+\S*", value.strip()) is not None
 
 
 @dataclass

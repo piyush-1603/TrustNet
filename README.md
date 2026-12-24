@@ -23,12 +23,14 @@ python -m trustnet github --repo ghostty-org/ghostty --pr <number>
 | Simulated network | 39 projects, 238 accounts, 217 PRs, with planted attacks and 15 newcomers |
 | Planted spam campaign | 38 PRs from 20 new accounts across 25 projects: 36 found with keyword matching, 38 with the open model (hackathon run) |
 | Reworded spam (`ablation`) | 12 of 12 found with the model on, 0 found with it off; 0 of 30 ordinary PRs flagged |
-| Attack lab (`lab`) | 4 of 5 attacks defended; the 5th (a compromised trusted project) is a failing control, reported as such |
+| Attack lab (`lab`) | 5 of 6 attacks defended; the 6th (a compromised trusted project) is a failing control, reported as such |
 | Newcomers | No history means PROVISIONAL (human review), never HOLD |
-| Attacks on our own detector | 13 bugs found and fixed after the hackathon, each now a test ([list](docs/ROADMAP.md)) |
-| Tests | 262 pass without Ollama or internet (1 more needs Ollama) |
+| Real pull requests | 4,827 from 47 well-known projects, first week of October 2026: 0 flagged; 12 of 12 spam PRs planted among them found ([details](docs/ROADMAP.md#4-measured-on-real-pull-requests)) |
+| Attacks on our own code | 30 bugs found and fixed after the hackathon ([list](docs/ROADMAP.md)) |
+| Tests | 331 pass without Ollama or internet (1 more needs Ollama) |
 
-All figures come from synthetic data. They are regression results, not evidence of general attack resistance.
+Except for the row on real pull requests, all figures come from synthetic data. They are regression results, not evidence of
+general attack resistance.
 
 ---
 
@@ -39,8 +41,9 @@ All figures come from synthetic data. They are regression results, not evidence 
 2. **Newcomers are unknown, not guilty, and they get a way forward.** No history means PROVISIONAL
    (a review queue), never a block. The decision card also says what would move them to ACCEPT:
    "one vouch from a project you trust at 0.63 or more, for example proj-02 (0.79)".
-3. **Brigading does nothing.** Denounces from projects you do not trust are ignored and listed. A
-   denounce without evidence counts half; an expired one counts zero.
+3. **Brigading does nothing, and neither does inventing friends.** Denounces from projects you do not trust are
+   ignored and listed. Everything that reaches you through one project you trust counts for at most that project's
+   own word, so it cannot get louder by creating more projects behind it.
 4. **Evidence travels, authority does not.** A project that finds a spam campaign publishes an
    advisory file signed with its own key. Another project imports it, and it counts only if the signature
    matches, it is recent, and that project already trusts the issuer. It weighs as much as a denounce, no more.
@@ -52,7 +55,7 @@ All figures come from synthetic data. They are regression results, not evidence 
 7. **A second alarm that ignores the text.** One new account opening PRs in five or more projects within
    six hours is flagged even when no two PRs share a word (`python -m trustnet fanout`). A strong vouch from
    a trusted project overrides it, so a vouched newcomer who is just getting started is not held.
-8. **An honest benchmark.** The attack lab compares naive counting with TrustNet on five synthetic
+8. **An honest benchmark.** The attack lab compares naive counting with TrustNet on six synthetic
    attacks, and includes one where the defense fails by design (a compromised trusted source).
    These are regression fixtures, not general attack-resistance claims.
 
@@ -186,11 +189,11 @@ jobs:
 | `campaigns` | Clusters near-duplicate PRs and flags coordinated campaigns |
 | `keygen --key FILE [--as PROJ]` | Creates a signing key; `--as` adds the public half to that project's record |
 | `advisory --as PROJ --key FILE --out FILE` | Publishes the flagged campaigns as a signed advisory file |
-| `benchmark` | Measures the campaign detector on 10 attack variants and 5 honest look-alikes |
+| `benchmark` | Measures the campaign detector on 13 attack variants and 6 honest look-alikes |
 | `fanout` | Three people, ten different PRs each: shows the text-independent behavior flag and the vouch override |
 | `ablation` | Same reworded campaign with the model off and on: shows what the model adds |
-| `lab` | Runs five synthetic attack scenarios (four defended, one failing control); prints naive vs defended decisions |
-| `report` | Writes one offline HTML file: a searchable explorer of projects, PR decisions with trust paths, campaigns and the lab fixtures |
+| `lab` | Runs six synthetic attack scenarios (five defended, one failing control); prints naive vs defended decisions |
+| `report` | Writes one offline HTML file: a drawn trust map and a searchable explorer of projects, PR decisions with trust paths, campaigns and the lab fixtures |
 
 ---
 
@@ -234,12 +237,16 @@ TrustNet performs a bounded best-path search (up to 3 hops, cycle-safe). It comp
 belief `b` and disbelief `d` from vouching and denouncing projects:
 
 ```
-b = 1 − ∏(1 − 0.8 · Tᵢ)   over up to 3 projects with Tᵢ ≥ 0.25 that vouch
+b = 1 − ∏(1 − 0.8 · Tᵢ)   over the strongest projects with Tᵢ ≥ 0.25 that vouch
 d = same formula             over projects that denounce
 u = max(0, 1 − b − d)       uncertainty; b and d are used as computed, never rescaled
 ```
 
+Projects reached through the same directly trusted project P count together for at most `0.8 · T(P)`, P's own word.
+Without this limit, a project trusted at 0.45 could invent five others that repeat its vouch and turn PROVISIONAL into ACCEPT.
+
 Decision rule:
+- the asking project itself denounced the author → **HOLD**; nobody can overrule that
 - `d ≥ 0.5` and `d > b` → **HOLD**
 - `b ≥ 0.5` → **ACCEPT**
 - otherwise → **PROVISIONAL** (review queue)
@@ -253,8 +260,9 @@ All thresholds live in `policy.json` and are our own defaults, tuned on our simu
 
 Denounces from projects with trust `T < 0.25` from the viewer are **ignored entirely**
 and reported as `"ignored: source not trusted"` in the output. A denounce without an
-`evidence_url` counts at half weight, except your own project's. An expired denounce counts zero, and so does one
-dated after the evaluation. Handles ignore case, as on GitHub.
+`evidence_url` counts at half weight, except your own project's; only a web link counts as evidence. An expired denounce
+counts zero, and so does one dated after the evaluation. If a project first vouched and later denounced, or the other way
+round, only the newer record counts. Handles ignore case, as on GitHub.
 
 This means a brigade of fake projects denouncing an honest contributor has no effect as
 long as the viewer does not trust those projects.
@@ -262,7 +270,8 @@ long as the viewer does not trust those projects.
 ### 4. What happens to a brand-new contributor?
 
 A contributor with no vouches and no denounces anywhere in the network gets `PROVISIONAL`.
-They are never auto-rejected for lack of history. `PROVISIONAL` means the project's normal
+They are never auto-rejected for lack of history. On GitHub, an owner, member or collaborator of the repository counts as
+vouched for by it. `PROVISIONAL` means the project's normal
 review process applies — a human looks at the PR. The decision also carries a **path to
 trust**: how strong a vouch would lift the author to ACCEPT, and which projects the viewer
 trusts enough to give it.
@@ -278,7 +287,8 @@ not on any global score.
 
 A spam campaign can reword its PRs, defeating keyword filters. TrustNet compares each PR's
 title, description and a short view of its change (at most 1,500 characters) using
-`nomic-embed-text` embeddings, with TF-IDF as the offline fallback. Reworded variants of one
+`nomic-embed-text` embeddings, with TF-IDF as the offline fallback. Only text a reader can see is compared: HTML comments,
+invisible characters and look-alike letters from other alphabets are removed first. Reworded variants of one
 message share almost no words (keyword score about 0.1) but score about 0.8 to 0.9 with the model.
 `python -m trustnet ablation` shows it: the same 12 reworded PRs are missed with the model off and
 found with it on, with no ordinary PR flagged. The campaign detector then checks account ages,
@@ -295,11 +305,20 @@ How well that works, keyword matching only, five random networks per row (`trust
 | 15 aged accounts mixed in | 0% | 86% |
 | Spread over 2 days | 0% | 56% |
 | Different text every time, 10 projects per account | 100% | 100% |
+| Random hidden text (HTML comment) in every copy | 0% | 95% |
+| Look-alike letters and invisible characters | 0% | 95% |
+| 60 random visible words in every copy | 0% | 0% |
 | Spread over 10 days | 0% | 6% |
 | Only old accounts, only 4 projects, or every PR reworded | 0% | 0% |
 
-No honest PR was flagged in four of the five honest scenarios, before or now. The fifth is a workshop where 25
-beginners send the same text to 25 projects: all 25 are flagged, because it looks exactly like a campaign.
+No honest PR is flagged in five of the six honest scenarios. One of them used to fail: 25 beginners who kept GitHub's
+default title ("Update README.md") were all flagged. The sixth still fails: a workshop where 25 beginners send the same
+text to 25 projects is flagged, because it looks exactly like a campaign.
+
+**On real pull requests** the question we can answer is how much ordinary traffic gets flagged: 0 of 4,827 PRs that people
+sent to 47 well-known projects in the first week of October 2026. Only 47 of them came from accounts under 14 days old, and
+nobody has labelled the spam, so this says little about how much real spam would be found
+([method and limits](docs/ROADMAP.md#4-measured-on-real-pull-requests)).
 
 Honest limits: the model's score threshold (0.80) was chosen on 42 hand-written descriptions, not a
 population; generic look-alike PRs (such as typo fixes) can score high, so similar text alone never
@@ -333,8 +352,9 @@ over days, or many accounts that each send one different PR.
 Trust is relative to the viewer, so colluding projects only affect people who already trust
 them. Within a viewer's own trust graph, a project that vouched for an account later flagged in a
 campaign has its other vouches discounted (`trust.flagged_endorser_factor`, default 0.5).
-Projects that only received the spam are not penalised. The lab includes one case that still
-defeats the defense: a project the viewer trusts directly that turns malicious.
+Projects that only received the spam are not penalised. Another project's vouch counts half once it is more
+than two years old, because accounts change hands. The lab includes one case that still defeats the defense: a project
+the viewer trusts strongly that turns malicious.
 
 ---
 
@@ -345,7 +365,7 @@ defeats the defense: a project the viewer trusts directly that turns malicious.
 | Public vouch and denounce records per project | `.github/VOUCHED.td` on GitHub, or `network/projects/<id>.json`, both validated |
 | Projects exchange trust information | Trust edges between projects, plus signed campaign advisories (`keygen`, `advisory`, `--advisory`) |
 | Identify suspicious patterns across projects | Campaign detector (text similarity, project spread, time window, account age) and a text-independent fan-out flag for one new account across many projects |
-| Detect coordinated spam campaigns | `campaigns`; `benchmark` measures ten ways to hide one |
+| Detect coordinated spam campaigns | `campaigns`; `benchmark` measures 13 ways to run or hide one |
 | No central authority | Decisions are computed per viewer from public files; advisories only count from trusted issuers |
 | Fair evaluation of new contributors | PROVISIONAL, never HOLD for lack of history; path-to-trust hint |
 | Do not exclude legitimate newcomers | 15 simulated newcomers: 0 HOLD; legitimate bulk bump not flagged |
@@ -359,7 +379,7 @@ defeats the defense: a project the viewer trusts directly that turns malicious.
 ## Testing
 
 ```bash
-pytest -q          # 262 tests, no Ollama or internet needed
+pytest -q          # 331 tests, no Ollama or internet needed
 ```
 
 CI runs the same command on every pull request (Python 3.11). Tests cover the trust formulas and every decision
@@ -373,17 +393,12 @@ skipped when Ollama is not running. The proof that the real model was used is in
 
 ## What is not built
 
-- **A drawn trust graph and dark mode:** The HTML report is a searchable explorer (projects, PRs,
-  decisions with trust paths, campaigns, lab fixtures). It does not draw a node-link graph and has one
-  light theme.
-- **Real-world accuracy:** `trustnet github` reads real projects, but every number here comes from simulated or
-  hand-made data. Few projects publish trust links yet, so there is no real network to measure.
-- **Collusion cap:** The design notes a stretch goal to cap how much two mutually-trusting
-  projects can inflate each other's score. Not implemented.
+- **Real-world spam detection rate:** on real data we only measured how much gets flagged. Nobody has labelled those pull
+  requests, so we cannot say how much real spam is found. Few projects publish trust links yet, so there is no real
+  trust network to measure either.
 - **Cohort bursts:** many new accounts that each send a single, different PR to a different project are not
   detected. Only one account hitting many projects, or near-identical text, is.
-- **Extra lab scenarios:** The lab covers four attacks plus one failing control. Additional
-  scenarios (e.g. gradual reputation laundering) are not included.
+- **Random visible text:** a spammer who pads every copy with different visible words is not caught by keyword matching.
 - **Slow or bought accounts:** campaigns spread over many days, or run from old accounts, mostly get through.
   See the full list of limits in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **Calibrated thresholds:** All numbers in `policy.json` are our own defaults, tuned on our own
@@ -393,7 +408,8 @@ skipped when Ollama is not running. The proof that the real model was used is in
 
 ## Responsible use and AI disclosure
 
-- **Data:** the repository holds only simulated and hand-made data. `trustnet github` reads public GitHub data for the PR
+- **Data:** the repository holds only simulated and hand-made data, plus totals from the real-data measurement; the script
+  keeps what it downloads outside the repository. `trustnet github` reads public GitHub data for the PR
   you name, stores nothing, and never posts comments, issues or labels. No secrets are stored in the repository.
 - **Decisions are triage, not verdicts:** nothing is auto-rejected. HOLD sends a PR to a human; a denounce needs
   evidence to count fully and can expire.
@@ -413,18 +429,21 @@ trustnet/             Python package
   advisory.py         build, sign, load and verify campaign advisories
   github.py           evaluate a real pull request (read-only GitHub client)
   vouchfile.py        reads Ghostty-style VOUCHED.td files
-  benchmark.py        campaign detector on 15 attack and look-alike scenarios
+  benchmark.py        campaign detector on 19 attack and look-alike scenarios
+  visible.py          what a reader sees: drops hidden text and look-alike letters before comparing
   similarity.py       TF-IDF + nomic-embed-text cosine similarity (batched, with fallback)
   campaigns.py        text-campaign detector and the text-independent behavior (fan-out) alarm
   ablation.py         same reworded campaign with the model off and on
   fanout_demo.py      demo of the behavior alarm and the vouch override
-  lab.py              adversarial lab (naive vs defended, five scenarios)
+  lab.py              adversarial lab (naive vs defended, six scenarios)
   simulate.py         seeded network generator
-  report.py           offline HTML report (searchable explorer)
+  report.py           offline HTML report (searchable explorer, light and dark)
+  graph.py            the report's trust map, drawn as plain SVG
   cli.py, __main__.py command-line interface (python -m trustnet)
 policy.json           every numeric threshold, with a hash printed in outputs
 action.yml            GitHub Action wrapper around `trustnet github`
-tests/                262 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
+scripts/measure_real.py  how often real pull requests get flagged (totals only)
+tests/                331 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
                       fanout, lab, simulate, report, CLI, and four hand-made fixture networks
 docs/
   PLAN.md             build plan, data contract, decision log

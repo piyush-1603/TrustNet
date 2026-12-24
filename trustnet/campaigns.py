@@ -5,9 +5,11 @@ from datetime import timedelta
 from hashlib import sha256
 from importlib import import_module
 import json
+import re
 
 from .models import parse_time
 from .similarity import similarity_matrices
+from .visible import plain, visible
 
 
 # Fallback for keys a custom policy leaves out.
@@ -41,8 +43,15 @@ MAX_TEXT = 1500   # characters sent for comparison, so a 1,000-line change canno
 DIFF_LINES = 20   # changed lines kept from the code change
 
 
+# Titles that GitHub's own web editor fills in. Many unrelated beginners send them on the same day.
+_DEFAULT_TITLE = re.compile(r"(update|create|delete) \S+|rename \S+ to \S+|add files via upload|initial commit|"
+                            r"patch[ -]?\d+|main|master|dev|develop", re.IGNORECASE)
+
+
 def pr_text(pr):
     """Short, fixed-size text for comparing PRs: title and description first, then a thin view of the change.
+
+    Only what a reader sees counts (see visible.py). Empty if the PR has only a title that GitHub wrote.
 
     The description is what a person (or a spammer) writes to say what the PR is for. The code change
     adds only the changed file names and the first few changed lines, so its size does not matter.
@@ -50,7 +59,10 @@ def pr_text(pr):
     lines = (pr.diff_text or "").splitlines()
     files = [line[6:] for line in lines if line.startswith("+++ b/")][:10]
     changed = [line for line in lines if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))]
-    parts = [pr.title, pr.body, "files: " + ", ".join(files) if files else "", *changed[:DIFF_LINES]]
+    parts = [plain(pr.title), visible(pr.body), plain("files: " + ", ".join(files)) if files else "",
+             *map(plain, changed[:DIFF_LINES])]
+    if not any(parts[1:]) and _DEFAULT_TITLE.fullmatch(parts[0].strip()):
+        return ""  # the author wrote nothing at all, so there is nothing to compare
     return "\n".join(part for part in parts if part)[:MAX_TEXT]
 
 
@@ -166,10 +178,9 @@ def detect(net, use_embeddings=True):
     from .models import Campaign
 
     policy, policy_hash = campaign_policy()
-    prs = sorted(net.prs, key=lambda pr: str(pr.id))
-    if not prs:
-        return []
-    keyword, embedding = similarity_matrices([pr_text(pr) for pr in prs], use_embeddings)
+    texts = {pr.id: pr_text(pr) for pr in net.prs}
+    prs = sorted((pr for pr in net.prs if texts[pr.id]), key=lambda pr: str(pr.id))
+    keyword, embedding = similarity_matrices([texts[pr.id] for pr in prs], use_embeddings)
     embedding_used = embedding is not None
     parents = list(range(len(prs)))
 
