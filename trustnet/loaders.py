@@ -6,11 +6,14 @@ labels.json (simulator ground truth) is never read here.
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
-from .models import Account, Denounce, Network, PR, Project, Trust, Vouch, parse_time
+from .models import Account, Denounce, Network, PR, Project, Trust, Vouch, handle_key, parse_time
 
-POLICY_PATH = Path(__file__).resolve().parent.parent / "policy.json"
+_HERE = Path(__file__).resolve().parent
+POLICY_PATH = next((p for p in (_HERE / "policy.json", _HERE.parent / "policy.json") if p.exists()),  # installed, or a checkout
+                   _HERE.parent / "policy.json")
 
 # section -> key -> (min, max, integer?); min is exclusive for "decay" and "vouch_weight" via MIN_EXCLUSIVE.
 _RULES = {
@@ -20,16 +23,19 @@ _RULES = {
     "decision": {"hold_threshold": (0, 1, False), "accept_threshold": (0, 1, False)},
     "campaigns": {"similarity_threshold": (0, 1, False), "embedding_threshold": (0, 1, False), "min_prs": (1, 10**6, True),
                   "min_projects": (1, 10**6, True), "fanout_min_projects": (1, 10**6, True), "window_hours": (0, 10**4, False),
-                  "min_young_share": (0, 1, False), "young_days": (0, 10**4, False),
+                  "slow_window_hours": (0, 10**4, False), "slow_factor": (1, 100, False),
+                  "min_young_share": (0, 1, False), "min_young_authors": (1, 10**6, True), "young_days": (0, 10**4, False),
                   "flag_threshold": (0, 1, False), "size_scale": (1, 10**6, False),
                   "projects_scale": (1, 10**6, False), "size_weight": (0, 1, False),
                   "projects_weight": (0, 1, False), "young_weight": (0, 1, False)},
+    "advisory": {"max_age_days": (0, 10**4, False)},
 }
 _MIN_EXCLUSIVE = {"decay", "vouch_weight"}
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    # json.loads accepts NaN and Infinity, and every comparison with NaN is false: reject them here.
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def load_policy(path=None):
@@ -57,7 +63,7 @@ def load_policy(path=None):
 def _read(path):
     try:
         return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: bad JSON or not UTF-8
         raise ValueError(f"{path.name}: cannot read: {exc}") from exc
 
 
@@ -71,7 +77,21 @@ def _text(row, key, where):
     value = row.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where}: '{key}' must be a non-empty string")
+    if not value.isprintable():  # e.g. terminal escape codes that could fake a decision on screen
+        raise ValueError(f"{where}: '{key}' contains control characters")
     return value
+
+
+def _handle(row, key, where):
+    return handle_key(_text(row, key, where))
+
+
+def _body(row, key, where):
+    """PR text: any string, with null or a missing key read as empty."""
+    value = row.get(key)
+    if value is not None and not isinstance(value, str):
+        raise ValueError(f"{where}: '{key}' must be a string or null")
+    return value or ""
 
 
 def _optional(row, key, where):
@@ -95,29 +115,35 @@ def _time(row, key, where, required=False):
 
 
 def _project(path):
-    data = _read(path)
+    project = parse_project(_read(path), path.name)
+    if project.id != path.stem:
+        raise ValueError(f"{path.name}: id '{project.id}' must match the file name")
+    return project
+
+
+def parse_project(data, source):
+    """Project from its JSON object; `source` names the file in error messages."""
     if not isinstance(data, dict):
-        raise ValueError(f"{path.name}: must be an object")
-    pid = _text(data, "id", path.name)
-    if pid != path.stem:
-        raise ValueError(f"{path.name}: id '{pid}' must match the file name")
+        raise ValueError(f"{source}: must be an object")
+    pid = _text(data, "id", source)
     trusts, vouches, denounces = [], [], []
-    for i, row in enumerate(_rows(data.get("trusts", []), f"{path.name}: trusts")):
-        where = f"{path.name}: trusts[{i}]"
+    for i, row in enumerate(_rows(data.get("trusts", []), f"{source}: trusts")):
+        where = f"{source}: trusts[{i}]"
         weight = row.get("weight")
         if not _number(weight) or not 0 <= weight <= 1:
             raise ValueError(f"{where}: 'weight' must be a number from 0 to 1")
         trusts.append(Trust(project=_text(row, "project", where), weight=weight))
-    for i, row in enumerate(_rows(data.get("vouches", []), f"{path.name}: vouches")):
-        where = f"{path.name}: vouches[{i}]"
-        vouches.append(Vouch(handle=_text(row, "handle", where), date=_time(row, "date", where),
+    for i, row in enumerate(_rows(data.get("vouches", []), f"{source}: vouches")):
+        where = f"{source}: vouches[{i}]"
+        vouches.append(Vouch(handle=_handle(row, "handle", where), date=_time(row, "date", where),
                              evidence_url=_optional(row, "evidence_url", where)))
-    for i, row in enumerate(_rows(data.get("denounces", []), f"{path.name}: denounces")):
-        where = f"{path.name}: denounces[{i}]"
-        denounces.append(Denounce(handle=_text(row, "handle", where), reason_code=_text(row, "reason_code", where),
+    for i, row in enumerate(_rows(data.get("denounces", []), f"{source}: denounces")):
+        where = f"{source}: denounces[{i}]"
+        denounces.append(Denounce(handle=_handle(row, "handle", where), reason_code=_text(row, "reason_code", where),
                                   evidence_url=_optional(row, "evidence_url", where),
                                   date=_time(row, "date", where), expires=_time(row, "expires", where)))
-    return Project(id=pid, name=data.get("name") or pid, trusts=trusts, vouches=vouches, denounces=denounces)
+    return Project(id=pid, name=data.get("name") or pid, trusts=trusts, vouches=vouches, denounces=denounces,
+                   public_key=_optional(data, "public_key", source))
 
 
 def load_network(path):
@@ -130,7 +156,7 @@ def load_network(path):
     accounts = {}
     for i, row in enumerate(_rows(_read(root / "accounts.json"), "accounts.json")):
         where = f"accounts.json[{i}]"
-        handle = _text(row, "handle", where)
+        handle = _handle(row, "handle", where)
         if handle in accounts:
             raise ValueError(f"{where}: duplicate handle '{handle}'")
         accounts[handle] = Account(handle=handle, created_at=_time(row, "created_at", where, required=True))
@@ -141,7 +167,8 @@ def load_network(path):
         if pr_id in seen:
             raise ValueError(f"{where}: duplicate PR id '{pr_id}'")
         seen.add(pr_id)
-        prs.append(PR(id=pr_id, project=_text(row, "project", where), author=_text(row, "author", where),
+        prs.append(PR(id=pr_id, project=_text(row, "project", where), author=_handle(row, "author", where),
                       created_at=_time(row, "created_at", where, required=True),
-                      title=row.get("title") or "", body=row.get("body") or "", diff_text=row.get("diff_text") or ""))
+                      title=_body(row, "title", where), body=_body(row, "body", where),
+                      diff_text=_body(row, "diff_text", where)))
     return Network(projects=projects, accounts=accounts, prs=prs)

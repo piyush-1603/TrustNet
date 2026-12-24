@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trustnet"
+version = "0.2.0"
+description = "Decentralized trust and spam-campaign detection for open-source pull requests"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["scikit-learn>=1.4", "numpy>=1.26", "requests>=2.31", "cryptography>=42"]
+
+[project.scripts]
+trustnet = "trustnet.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["trustnet"]
+
+# policy.json stays at the repository root; an installed copy carries it inside the package.
+[tool.hatch.build.targets.wheel.force-include]
+"policy.json" = "trustnet/policy.json"

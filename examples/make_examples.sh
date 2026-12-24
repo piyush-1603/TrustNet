@@ -45,7 +45,9 @@ fi
 echo "    [verified] embedding_used is true (nomic-embed-text)"
 
 echo "==> 2b. Publishing proj-01's campaign advisory, and proj-02 importing it..."
-$PY -m trustnet advisory --as proj-01 --network "$DIR/network" --out "$DIR/advisory.json"
+KEY="$(mktemp -d)/proj-01.key"   # throwaway key: only the public half is committed
+$PY -m trustnet keygen --as proj-01 --network "$DIR/network" --key "$KEY"
+$PY -m trustnet advisory --as proj-01 --key "$KEY" --network "$DIR/network" --out "$DIR/advisory.json"
 $PY -m trustnet evaluate --as proj-02 --pr pr-151 --network "$DIR/network" --no-local-detection --advisory "$DIR/advisory.json" --json > "$DIR/evaluate_with_advisory.json"
 
 echo "==> 2c. Evaluating a newcomer's PR (pr-203) as proj-01..."
@@ -67,6 +69,9 @@ $PY -m trustnet evaluate --as proj-01 --pr pr-001 --network "$DIR/network" --jso
 
 echo "==> 4. Running adversarial attack lab..."
 $PY -m trustnet lab --json > "$DIR/lab.json"
+
+echo "==> 4b. Benchmark: attack variants and honest look-alikes..."
+$PY -m trustnet benchmark --json > "$DIR/benchmark.json"
 
 echo "==> 5. Generating HTML report..."
 $PY -m trustnet report --network "$DIR/network" --out "$DIR/report.html"

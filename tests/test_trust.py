@@ -119,10 +119,15 @@ def test_a_trusted_denounce_with_evidence_holds_the_author():
 
 
 def test_a_denounce_without_evidence_counts_half():
-    net = network(project("V", denounces=[denounce("bot", evidence=None)]))
+    net = network(project("V", trusts={"P": 1}), project("P", denounces=[denounce("bot", evidence=None)]))
     d = evaluate_author(net, "V", "bot", now=NOW)
     assert d.disbelief == pytest.approx(0.4) and d.decision == "PROVISIONAL"
-    assert d.ignored == ["halved: no evidence link in denounce from V"]
+    assert d.ignored == ["halved: no evidence link in denounce from P"]
+
+
+def test_a_projects_own_denounce_needs_no_evidence_link():
+    d = evaluate_author(network(project("V", denounces=[denounce("bot", evidence=None)])), "V", "bot", now=NOW)
+    assert d.decision == "HOLD" and d.ignored == []
 
 
 def test_an_expired_denounce_is_ignored_until_it_is_expired():
@@ -147,9 +152,11 @@ def test_a_strong_denounce_beats_a_weak_vouch():
 
 # --- Campaigns ------------------------------------------------------------------------------------
 
-def test_a_campaign_member_is_held_even_when_vouched():
+def test_a_vouched_campaign_member_gets_a_human_check_instead_of_hold():
+    # Attackers can copy an honest person's PR text from throwaway accounts to frame them.
     d = evaluate_author(network(project("V", vouches=["alice"])), "V", "alice", frozenset({"alice"}), now=NOW)
-    assert d.decision == "HOLD" and d.in_campaign and d.belief == pytest.approx(0.8)
+    assert d.decision == "PROVISIONAL" and d.in_campaign and "copied or taken over" in d.reasons[-1]
+    assert evaluate_author(network(project("V")), "V", "alice", frozenset({"alice"}), now=NOW).decision == "HOLD"
 
 
 def pr(pr_id, author="alice", created="2026-10-31T10:00:00Z"):
@@ -162,11 +169,11 @@ def campaign(pr_ids, flagged=True):
 
 
 def test_evaluate_pr_holds_only_prs_that_belong_to_a_flagged_campaign():
-    net = network(project("V", vouches=["alice"]))
+    net = network(project("V"))
     inside = evaluate_pr(net, "V", pr("pr-1"), [campaign(["pr-1"])])
     assert inside.decision == "HOLD" and inside.in_campaign and inside.pr_id == "pr-1"
-    assert evaluate_pr(net, "V", pr("pr-2"), [campaign(["pr-1"])]).decision == "ACCEPT"
-    assert evaluate_pr(net, "V", pr("pr-1"), [campaign(["pr-1"], flagged=False)]).decision == "ACCEPT"
+    assert evaluate_pr(net, "V", pr("pr-2"), [campaign(["pr-1"])]).decision == "PROVISIONAL"
+    assert evaluate_pr(net, "V", pr("pr-1"), [campaign(["pr-1"], flagged=False)]).decision == "PROVISIONAL"
 
 
 def test_evaluate_pr_judges_expiry_as_of_the_pr_time():
@@ -215,7 +222,9 @@ def test_no_hint_unless_the_author_is_provisional():
 
 
 def test_the_hint_says_so_when_no_trusted_project_exists():
-    d = evaluate_author(network(project("P")), "V", "newbie", now=NOW)  # V is not in the network
+    # V already vouches, at half strength because it also vouched for a flagged account, and trusts nobody else.
+    net = network(project("V", vouches=["newbie", "bot"]), project("P"))
+    d = evaluate_author(net, "V", "newbie", now=NOW, flagged_handles={"bot"})
     assert "no project V trusts that much has vouched yet" in d.next_steps[0]
 
 

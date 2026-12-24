@@ -20,7 +20,10 @@
     "min_projects": 5,
     "fanout_min_projects": 5,
     "window_hours": 6,
+    "slow_window_hours": 72,
+    "slow_factor": 2,
     "min_young_share": 0.7,
+    "min_young_authors": 5,
     "young_days": 14,
     "flag_threshold": 0.6,
     "size_scale": 20,
@@ -28,5 +31,8 @@
     "size_weight": 0.4,
     "projects_weight": 0.3,
     "young_weight": 0.3
+  },
+  "advisory": {
+    "max_age_days": 30
   }
 }

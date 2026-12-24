@@ -8,22 +8,30 @@ Usage:
     python -m trustnet evaluate   --as PROJ --pr ID [--network DIR] [--json] [--no-embeddings]
                                   [--advisory FILE ...] [--no-local-detection]
     python -m trustnet campaigns  [--network DIR] [--json] [--no-embeddings]
-    python -m trustnet advisory   --as PROJ [--network DIR] [--out FILE] [--no-embeddings]
+    python -m trustnet github     --repo OWNER/REPO --pr NUMBER [--scan] [--json] [--summary FILE]
+                                  [--advisory-out FILE --key FILE]
+    python -m trustnet keygen     --key FILE [--as PROJ] [--network DIR]
+    python -m trustnet advisory   --as PROJ --key FILE [--network DIR] [--out FILE] [--no-embeddings]
     python -m trustnet lab        [--seed S] [--json]
     python -m trustnet ablation   [--json]
     python -m trustnet fanout     [--json]
+    python -m trustnet benchmark  [--json] [--no-embeddings]
     python -m trustnet report     [--network DIR] [--out FILE] [--viewer PROJ] [--no-embeddings]
 """
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
+import os
 import sys
 from pathlib import Path
 
+from trustnet import github as _github_mod
+from trustnet import benchmark as _benchmark_mod
 from trustnet import ablation as _ablation_mod
 from trustnet import fanout_demo as _fanout_mod
-from trustnet.advisory import build_advisory, load_advisory
+from trustnet.advisory import build_advisory, load_advisory, new_key, sign, write_private_key
 from trustnet.loaders import load_network, load_policy
 from trustnet import trust as _trust_mod
 from trustnet import campaigns as _campaigns_mod
@@ -38,6 +46,17 @@ def _load_network(path: str):
     except (ValueError, FileNotFoundError, OSError) as exc:
         print(f"Error loading network from '{path}': {exc}", file=sys.stderr)
         sys.exit(1)
+
+
+def _fail(message) -> None:
+    print(f"Error: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _require_project(net, project_id: str, path: str) -> None:
+    """A mistyped project would otherwise look like one that trusts nobody, and answer PROVISIONAL."""
+    if project_id not in net.projects:
+        _fail(f"project '{project_id}' not found in {path}")
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +125,7 @@ def cmd_simulate(args: argparse.Namespace) -> None:
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Evaluate a single PR from a specific project's viewpoint."""
     net = _load_network(args.network)
+    _require_project(net, args.viewer, args.network)
     pr = next((p for p in net.prs if p.id == args.pr_id), None)
     if pr is None:
         print(f"Error: PR '{args.pr_id}' not found in {args.network}", file=sys.stderr)
@@ -123,22 +143,37 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     decision = _trust_mod.evaluate_pr(net, args.viewer, pr, campaign_list, advisories=advisories)
 
     if args.json:
-        print(json.dumps({
-            "pr_id": decision.pr_id,
-            "viewer": decision.viewer,
-            "author": decision.author,
-            "decision": decision.decision,
-            "belief": decision.belief,
-            "disbelief": decision.disbelief,
-            "uncertainty": decision.uncertainty,
-            "reasons": decision.reasons,
-            "paths": decision.paths,
-            "ignored": decision.ignored,
-            "in_campaign": getattr(decision, "in_campaign", False),
-            "next_steps": decision.next_steps,
-        }, indent=2))
+        print(json.dumps(asdict(decision), indent=2))
     else:
         _print_decision(decision)
+
+
+# ---------------------------------------------------------------------------
+# Command: github
+# ---------------------------------------------------------------------------
+
+def cmd_github(args: argparse.Namespace) -> None:
+    """Evaluate a real pull request from its own repository's viewpoint. Reads GitHub, never writes to it."""
+    if args.advisory_out and not args.key:
+        _fail("--advisory-out needs --key")
+    client = _github_mod.Client(os.environ.get("GITHUB_TOKEN"))
+    try:
+        decision, found, warnings = _github_mod.evaluate_github_pr(
+            client, args.repo, args.pr_number, scan=args.scan, use_embeddings=args.embeddings)
+        if args.advisory_out:
+            advisory = sign(build_advisory(decision.viewer, found, load_policy()[1]), Path(args.key).read_text())
+            Path(args.advisory_out).write_text(json.dumps(advisory, indent=2) + "\n")
+    except (_github_mod.GitHubError, OSError, ValueError) as exc:
+        _fail(exc)
+    if args.summary:
+        with open(args.summary, "a", encoding="utf-8") as handle:
+            handle.write(_github_mod.markdown(decision, warnings))
+    if args.json:
+        print(json.dumps({**asdict(decision), "warnings": warnings}, indent=2))
+    else:
+        _print_decision(decision)
+        for warning in warnings:
+            print(f"    Incomplete   : {warning}")
 
 
 # ---------------------------------------------------------------------------
@@ -180,17 +215,44 @@ def cmd_campaigns(args: argparse.Namespace) -> None:
 def cmd_advisory(args: argparse.Namespace) -> None:
     """Publish this project's flagged campaigns as an advisory file other projects can import."""
     net = _load_network(args.network)
-    if args.viewer not in net.projects:
-        print(f"Error: project '{args.viewer}' not found in {args.network}", file=sys.stderr)
-        sys.exit(1)
+    _require_project(net, args.viewer, args.network)
+    try:
+        private_key = Path(args.key).read_text()
+        sign({}, private_key)  # check the key before the slow part
+    except (OSError, ValueError) as exc:
+        _fail(f"cannot use key '{args.key}': {exc}. Create one with: python -m trustnet keygen")
     campaign_list = _campaigns_mod.detect(net, use_embeddings=args.embeddings)
-    advisory = build_advisory(args.viewer, campaign_list, load_policy()[1])
+    advisory = sign(build_advisory(args.viewer, campaign_list, load_policy()[1]), private_key)
     Path(args.out).write_text(json.dumps(advisory, indent=2) + "\n")
     flagged = advisory["campaigns"]
     print(f"\n  Advisory from {args.viewer} written to: {args.out}")
     print(f"    Flagged campaigns : {len(flagged)}")
     print(f"    Accounts listed   : {sum(len(c['authors']) for c in flagged)}")
-    print("    Importers honor it only if they trust the issuer.\n")
+    print("    Importers honor it only if the signature matches and they trust the issuer.\n")
+
+
+# ---------------------------------------------------------------------------
+# Command: keygen
+# ---------------------------------------------------------------------------
+
+def cmd_keygen(args: argparse.Namespace) -> None:
+    """Create a signing key: the private half goes to --key, the public half into the project's record."""
+    if args.viewer:
+        _require_project(_load_network(args.network), args.viewer, args.network)
+    private_key, public_key = new_key()
+    try:
+        write_private_key(args.key, private_key)
+    except OSError as exc:
+        _fail(f"cannot write key '{args.key}': {exc}")
+    print(f"\n  Private key : {args.key}  (keep it secret, never commit it)")
+    if not args.viewer:
+        print(f"  Public key  : {public_key}  (put it in .github/trustnet.json as \"public_key\")\n")
+        return
+    record = Path(args.network) / "projects" / f"{args.viewer}.json"
+    data = json.loads(record.read_text())
+    data["public_key"] = public_key
+    record.write_text(json.dumps(data, indent=2) + "\n")
+    print(f"  Public key  : added to {record}\n")
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +314,16 @@ def cmd_fanout(args: argparse.Namespace) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Command: benchmark
+# ---------------------------------------------------------------------------
+
+def cmd_benchmark(args: argparse.Namespace) -> None:
+    """Measure the campaign detector on attack variants and honest look-alikes, known failures included."""
+    result = _benchmark_mod.run(use_embeddings=args.embeddings)
+    print(json.dumps(result, indent=2) if args.json else _benchmark_mod.markdown_table(result))
+
+
+# ---------------------------------------------------------------------------
 # Command: report
 # ---------------------------------------------------------------------------
 
@@ -259,6 +331,7 @@ def cmd_report(args: argparse.Namespace) -> None:
     """Run the analysis pipeline and generate its inspectable HTML report."""
     print("\n  [1/4] Loading network snapshot...")
     net = _load_network(args.network)
+    _require_project(net, args.viewer, args.network)
     print(f"        {len(net.projects)} repositories, {len(net.accounts)} accounts, {len(net.prs)} PRs loaded.")
 
     print("  [2/4] Scanning PR text and campaign behavior...")
@@ -324,6 +397,18 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--no-local-detection", action="store_true",
                       help="Skip running the campaign detector here; rely on imported advisories")
 
+    # ---- github ----
+    p_gh = sub.add_parser("github", help="Evaluate a real GitHub pull request (read-only)")
+    p_gh.add_argument("--repo", required=True, metavar="OWNER/REPO")
+    p_gh.add_argument("--pr", dest="pr_number", type=int, required=True, metavar="NUMBER")
+    p_gh.add_argument("--scan", action="store_true",
+                      help="Also read recent PRs of the trusted projects to find campaigns (needs GITHUB_TOKEN)")
+    p_gh.add_argument("--summary", metavar="FILE", help="Append a Markdown summary to this file")
+    p_gh.add_argument("--advisory-out", metavar="FILE", help="Write a signed advisory of the campaigns found")
+    p_gh.add_argument("--key", metavar="FILE", help="Private key for --advisory-out")
+    p_gh.add_argument("--json", action="store_true")
+    p_gh.add_argument("--no-embeddings", dest="embeddings", action="store_false", default=True)
+
     # ---- campaigns ----
     p_camp = sub.add_parser("campaigns", help="Detect coordinated spam campaigns")
     p_camp.add_argument("--network", default="./network", metavar="DIR")
@@ -337,12 +422,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_adv = sub.add_parser("advisory", help="Publish flagged campaigns as a shareable advisory file")
     p_adv.add_argument("--as", dest="viewer", required=True, metavar="PROJ",
                        help="Issuing project ID (e.g. proj-01)")
+    p_adv.add_argument("--key", required=True, metavar="FILE",
+                       help="Private key made by 'trustnet keygen'")
     p_adv.add_argument("--network", default="./network", metavar="DIR")
     p_adv.add_argument("--out", default="./advisory.json", metavar="FILE")
     p_adv.add_argument("--embeddings", dest="embeddings", action="store_true", default=True,
                        help="Use embeddings if available (default: True)")
     p_adv.add_argument("--no-embeddings", dest="embeddings", action="store_false",
                        help="Disable embeddings and use TF-IDF fallback")
+
+    # ---- keygen ----
+    p_key = sub.add_parser("keygen", help="Create a project's key for signing advisories")
+    p_key.add_argument("--as", dest="viewer", metavar="PROJ",
+                       help="Add the public key to this project in --network; without it, just print the key")
+    p_key.add_argument("--key", required=True, metavar="FILE", help="Where to write the private key")
+    p_key.add_argument("--network", default="./network", metavar="DIR")
 
     # ---- fanout ----
     p_fan = sub.add_parser("fanout", help="Show the text-independent behavior flag on three people")
@@ -351,6 +445,11 @@ def _build_parser() -> argparse.ArgumentParser:
     # ---- ablation ----
     p_abl = sub.add_parser("ablation", help="Show what the model adds: same campaign, model off vs on")
     p_abl.add_argument("--json", action="store_true")
+
+    # ---- benchmark ----
+    p_ben = sub.add_parser("benchmark", help="Measure the campaign detector on many attack variants")
+    p_ben.add_argument("--json", action="store_true")
+    p_ben.add_argument("--no-embeddings", dest="embeddings", action="store_false", default=True)
 
     # ---- lab ----
     p_lab = sub.add_parser("lab", help="Run adversarial lab (naive vs defended)")
@@ -381,9 +480,12 @@ def main(argv: list | None = None) -> None:
         "simulate":  cmd_simulate,
         "evaluate":  cmd_evaluate,
         "campaigns": cmd_campaigns,
+        "github":    cmd_github,
         "advisory":  cmd_advisory,
+        "keygen":    cmd_keygen,
         "ablation":  cmd_ablation,
         "fanout":    cmd_fanout,
+        "benchmark": cmd_benchmark,
         "lab":       cmd_lab,
         "report":    cmd_report,
     }

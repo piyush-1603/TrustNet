@@ -1,17 +1,19 @@
 """Connected PR clusters and deterministic campaign evidence."""
 
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from hashlib import sha256
 from importlib import import_module
 import json
 
+from .models import parse_time
 from .similarity import similarity_matrices
 
 
-# shortcut: shared policy loader is not merged; remove defaults after integration.
+# Fallback for keys a custom policy leaves out.
 DEFAULTS = dict(similarity_threshold=0.85, embedding_threshold=0.80, min_prs=8, min_projects=5, fanout_min_projects=5,
-                window_hours=6, min_young_share=0.7, young_days=14,
+                window_hours=6, slow_window_hours=72, slow_factor=2, min_young_share=0.7, min_young_authors=5,
+                young_days=14,
                 flag_threshold=0.6, size_scale=20, projects_scale=10,
                 size_weight=0.4, projects_weight=0.3, young_weight=0.3)
 
@@ -53,10 +55,62 @@ def pr_text(pr):
 
 
 def _time(value):
-    result = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if result.tzinfo is None:
-        raise ValueError("campaign timestamps must include a timezone")
-    return result.astimezone(timezone.utc)
+    return parse_time(value)  # same rule as the rest of the package: a time without a zone is UTC
+
+
+def _is_young(net, author, when, policy):
+    """True if the account is known and was under `young_days` old at `when`."""
+    account = net.accounts.get(author)
+    if account is None:
+        return False
+    return 0 <= (when - _time(account.created_at)).total_seconds() / 86400 < policy["young_days"]
+
+
+def _dense_prs(timed, hours, min_prs, min_projects, min_authors=1):
+    """Every PR that sits in some window of `hours` with enough PRs, projects and authors.
+
+    `timed` is a time-sorted list of (time, pr). Sliding the window means a stray old copy, or a campaign
+    that runs a little longer than the window, no longer hides the dense part.
+    """
+    window, start, keep = timedelta(hours=hours), 0, set()
+    for end in range(len(timed)):
+        while timed[end][0] - timed[start][0] > window:
+            start += 1
+        inside = timed[start:end + 1]
+        if (len(inside) >= min_prs and len({pr.project for _, pr in inside}) >= min_projects
+                and len({pr.author for _, pr in inside}) >= min_authors):
+            keep.update(range(start, end + 1))
+    return [timed[i] for i in sorted(keep)]
+
+
+def _campaign_prs(net, group, policy):
+    """The part of a similar-text group that behaves like a campaign, as (time, pr) pairs, or [].
+
+    Two windows: a fast one, and a slow one (days) that asks for `slow_factor` times the evidence.
+    In each, first look at everybody and require `min_young_share` new accounts. If that fails, look at
+    the new accounts alone: `min_young_authors` of them must meet the same limits, so mixing in old
+    accounts does not hide a campaign.
+    """
+    timed = sorted(((_time(pr.created_at), pr) for pr in group), key=lambda item: (item[0], str(item[1].id)))
+    for hours, factor in ((policy["window_hours"], 1), (policy["slow_window_hours"], policy["slow_factor"])):
+        min_prs, min_projects = policy["min_prs"] * factor, policy["min_projects"] * factor
+        dense = _dense_prs(timed, hours, min_prs, min_projects)
+        if dense and _young_share(net, dense, policy)[1] >= policy["min_young_share"]:
+            return dense
+        young = [(when, pr) for when, pr in timed if _is_young(net, pr.author, when, policy)]
+        dense = _dense_prs(young, hours, min_prs, min_projects, policy["min_young_authors"])
+        if dense:
+            return dense
+    return []
+
+
+def _young_share(net, timed, policy):
+    """(new accounts, their share of all authors), with age taken at each author's first PR here."""
+    first = {}
+    for when, pr in timed:
+        first.setdefault(pr.author, when)
+    young = {author for author, when in first.items() if _is_young(net, author, when, policy)}
+    return young, len(young) / len(first)
 
 
 def detect_fanout(net, policy, policy_hash):
@@ -75,8 +129,7 @@ def detect_fanout(net, policy, policy_hash):
     window = timedelta(hours=policy["window_hours"])
     found = []
     for author, prs in sorted(by_author.items()):
-        account = net.accounts.get(author)
-        if account is None:
+        if author not in net.accounts:
             continue
         prs = sorted(prs, key=lambda pr: (_time(pr.created_at), str(pr.id)))
         times = [_time(pr.created_at) for pr in prs]
@@ -90,9 +143,9 @@ def detect_fanout(net, policy, policy_hash):
         if len(projects) < policy["fanout_min_projects"]:
             continue
         first = _time(best[0].created_at)
-        age = (first - _time(account.created_at)).total_seconds() / 86400
-        if not 0 <= age < policy["young_days"]:
+        if not _is_young(net, author, first, policy):
             continue
+        age = (first - _time(net.accounts[author].created_at)).total_seconds() / 86400
         minutes = round((_time(best[-1].created_at) - first).total_seconds() / 60)
         ids = [pr.id for pr in best]
         found.append(Campaign(
@@ -106,10 +159,9 @@ def detect_fanout(net, policy, policy_hash):
 
 
 def detect(net, use_embeddings=True):
-    """Keep qualifying connected components; age share counts distinct authors.
+    """Group PRs with similar text, then keep the part of each group that behaves like a campaign.
 
-    A component's full time span must fit the policy window. For repeat authors,
-    account age is measured at their earliest PR in the component.
+    Similar text alone never flags anything; see `_campaign_prs` for the time, spread and account-age rules.
     """
     from .models import Campaign
 
@@ -138,31 +190,18 @@ def detect(net, use_embeddings=True):
 
     found = []
     for group in groups.values():
+        timed = _campaign_prs(net, group, policy)
+        if not timed:
+            continue
+        group = [pr for _, pr in timed]
         projects = sorted({pr.project for pr in group})
-        if len(group) < policy["min_prs"] or len(projects) < policy["min_projects"]:
-            continue
-        times = [_time(pr.created_at) for pr in group]
-        hours = (max(times) - min(times)).total_seconds() / 3600
-        if hours > policy["window_hours"]:
-            continue
-        first_pr = {}
-        for pr, when in zip(group, times):
-            first_pr[pr.author] = min(first_pr.get(pr.author, when), when)
-        young_authors = set()
-        for author, when in first_pr.items():
-            account = net.accounts.get(author)
-            if account is not None:
-                age = (when - _time(account.created_at)).total_seconds() / 86400
-                if 0 <= age < policy["young_days"]:
-                    young_authors.add(author)
-        share = len(young_authors) / len(first_pr)
-        if share < policy["min_young_share"]:
-            continue
+        hours = (timed[-1][0] - timed[0][0]).total_seconds() / 3600
+        young_authors, share = _young_share(net, timed, policy)
         score = (policy["size_weight"] * min(1, len(group) / policy["size_scale"])
                  + policy["projects_weight"] * min(1, len(projects) / policy["projects_scale"])
                  + policy["young_weight"] * share)
         # Similar text alone must not sweep in established accounts: only new accounts are campaign members.
-        ids = [pr.id for pr in group if pr.author in young_authors]
+        ids = sorted((pr.id for pr in group if pr.author in young_authors), key=str)
         link_rule = f"keyword similarity >= {policy['similarity_threshold']}"
         if embedding_used:
             link_rule += f" or model similarity >= {policy['embedding_threshold']}"
