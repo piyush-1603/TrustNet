@@ -45,15 +45,16 @@ def test_no_words_at_all_is_reported_like_scikit_learn():
         standins.TfidfVectorizer(r"(?u)\b\w+\b").fit_transform(["", "..."])
 
 
-def test_presets_show_wins_and_losses():
+def test_story_shows_wins_and_losses():
+    """The words around each step are fixed text in page.html, so the numbers behind them must not drift."""
     results = {p["id"]: p["result"] for p in engine.everything()["presets"]}
     for name in ("burst", "hidden", "link"):
-        assert results[name]["caught"] == results[name]["sent"] > 0 and not results[name]["missed"]
-    for name in ("slow", "bought"):  # known weaknesses stay on the page
-        assert results[name]["caught"] == 0 and results[name]["missed"]
-    assert results["typos"]["caught"] == 0
-    assert results["workshop"]["caught"] == 25  # a known mistake, shown as one
-    assert all(r["wrong"] == 0 for r in results.values())
+        r = results[name]
+        assert (r["caught"], r["sent"], r["hit"], r["accounts"], r["missed"]) == (40, 40, 25, 20, "")
+    assert results["slow"]["caught"] == 0 and results["slow"]["missed"]  # a known weakness stays on the page
+    assert results["workshop"]["caught"] == results["workshop"]["sent"] == 25  # a known mistake, shown as one
+    assert all(r["wrong"] == 0 and len(r["examples"]) == 2 for r in results.values())
+    assert len({x["body"] for x in results["link"]["examples"]}) == 2
 
 
 @pytest.mark.parametrize("change", [{"disguise": d} for d in ("same", "hidden", "letters", "noise", "link", "reworded", "unique")]
@@ -62,28 +63,36 @@ def test_every_setting_gives_a_verdict_with_a_reason(change):
     r = engine.spam(change)
     assert 0 <= r["caught"] <= r["sent"] and r["wrong"] == 0
     assert r["evidence"] if r["caught"] == r["sent"] else r["missed"]
-    assert all(0 <= pr["row"] < r["rows"] for pr in r["prs"]) and len(r["prs"]) == r["sent"] + r["others"]
+    assert all(0 <= pr["row"] < len(r["projects"]) for pr in r["prs"]) and len(r["prs"]) == r["sent"] + r["others"]
 
 
 def test_settings_from_the_page_are_kept_in_range():
     r = engine.spam({"accounts": 10**9, "each": -5, "projects": "7", "message": "x" * 10**6})
     assert r["sent"] == engine.LIMITS["accounts"][1]
-    assert len({pr["project"] for pr in r["prs"] if pr["sent"]}) == 7
+    assert len({pr["row"] for pr in r["prs"] if pr["sent"]}) == r["hit"] == 7
+
+
+def test_evidence_is_in_plain_words():
+    for disguise in ("same", "link", "noise", "unique"):
+        for line in engine.spam({"disguise": disguise, "accounts": 4, "each": 10})["evidence"]:
+            assert not re.search(r"PRs|similarity|embedding|policy|>=", line), line
 
 
 def test_trust_answers():
-    assert [a["decision"] for a in engine.trust(["vouch", "denounce"])["answers"]] == ["ACCEPT", "HOLD", "PROVISIONAL"]
-    # Ten made-up projects sway a vote count, but none of the three viewers, even with a way in through tiny-plugin.
-    for claims, votes in ((["fake-vouch"], "ACCEPT"), (["fake-vouch", "infiltrate"], "ACCEPT"), (["fake-denounce"], "HOLD")):
-        result = engine.trust(claims)
-        assert result["votes"] == votes and {a["decision"] for a in result["answers"]} == {"PROVISIONAL"}
+    start = engine.trust(["vouch", "denounce"])["answers"]
+    assert start == {"web-framework": "ACCEPT", "image-tools": "HOLD", "new-project": "PROVISIONAL"}
+    # The page says that the fake projects never change an answer, whatever the others say.
+    for others in ([], ["vouch"], ["denounce"], ["vouch", "denounce"]):
+        for fakes in ("fake-vouch", "fake-denounce"):
+            assert engine.trust([*others, fakes])["answers"] == engine.trust(others)["answers"]
+    assert engine.trust(["denounce", "fake-vouch"])["votes"] == "ACCEPT" and engine.trust(["vouch", "fake-denounce"])["votes"] == "HOLD"
 
 
 def test_page_holds_ready_results_for_every_combination(page):
     assert "__DATA__" not in page and "__CODE__" not in page
     data = json.loads(_embedded(page, "data"))
     assert data == json.loads(json.dumps(engine.everything()))
-    assert len(data["trust"]) == 2 ** len(data["claims"])
+    assert len(data["trust"]) == 2 ** len(engine.CLAIMS)
 
 
 def test_packed_code_runs_without_the_big_libraries(page, tmp_path):

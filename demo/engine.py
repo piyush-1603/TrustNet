@@ -11,7 +11,6 @@ from datetime import datetime, timedelta, timezone
 from trustnet import benchmark
 from trustnet.ablation import SPAM
 from trustnet.campaigns import campaign_policy, detect
-from trustnet.graph import trust_map_svg
 from trustnet.lab import naive_decision
 from trustnet.models import PR, Account, Denounce, Network, Project, Trust, Vouch, parse_time
 from trustnet.trust import evaluate_author, naive_score
@@ -21,16 +20,15 @@ MESSAGE = f"Join our community chat, you will find all the help you need there: 
 DEFAULT = {"message": MESSAGE, "disguise": "same", "accounts": 20, "each": 2, "projects": 25, "hours": 2, "old": False}
 LIMITS = {"accounts": (1, 30), "each": (1, 10), "projects": (1, 30), "hours": (1, 240)}
 
+# The steps of the story, in order. The words around them are in page.html.
 PRESETS = [
-    {"id": "burst", "label": "Plain burst", "settings": {}},
-    {"id": "hidden", "label": "Hide random text", "settings": {"disguise": "hidden"}},
-    {"id": "link", "label": "Reword it, keep the link", "settings": {"disguise": "link"}},
-    {"id": "slow", "label": "Take ten days", "settings": {"hours": 240}},
-    {"id": "bought", "label": "Buy old accounts", "settings": {"old": True}},
-    {"id": "typos", "label": "30 beginners fix typos", "honest": True, "settings": {}},
-    {"id": "workshop", "label": "Workshop, same text", "honest": True, "settings": {}},
+    {"id": "burst", "settings": {}},
+    {"id": "hidden", "settings": {"disguise": "hidden"}},
+    {"id": "link", "settings": {"disguise": "link"}},
+    {"id": "slow", "settings": {"hours": 240}},
+    {"id": "workshop", "honest": True, "settings": {}},
 ]
-CROWDS = {"typos": ("typo", benchmark._small_fixes), "workshop": ("student", benchmark._many_repo_workshop)}
+CROWDS = {"workshop": ("student", benchmark._many_repo_workshop)}
 
 
 def _clean(settings):
@@ -67,7 +65,7 @@ def _send_spam(world, s):
 def _why_missed(s, policy):
     """The rule that let spam through, in words. These are choices with a cost, so the page says so."""
     if s["old"]:
-        return (f"Only accounts under {policy['young_days']} days old can be flagged for shared text. Otherwise "
+        return (f"Only accounts under {policy['young_days']} days old can be held for sharing a text. Otherwise "
                 "established people who use the same tool or template would be held too.")
     if s["projects"] < policy["min_projects"]:
         return f"A campaign must reach at least {policy['min_projects']} projects. Fewer looks like a few people working together."
@@ -85,9 +83,14 @@ def _why_missed(s, policy):
 
 
 def _in_words(line):
-    """The engine's own evidence line, with its two technical parts spelled out."""
-    return (re.sub(r"keyword similarity >= [\d.]+", "nearly all the same words", line.split("; embedding_used")[0])
-            .replace("PRs", "pull requests"))
+    """The engine's own evidence, as sentences. A line in an unknown form is shown as it is."""
+    seen = re.match(r"(\d+) PRs, (\d+) projects, (\d+)h(\d+)m window, (\d+)% accounts under (\d+) days", line)
+    if seen:
+        prs, projects, hours, minutes, share, days = map(int, seen.groups())
+        return (f"{prs} pull requests reached {projects} projects within {hours}h {minutes}m, "
+                f"{'all' if share == 100 else f'{share}%'} from accounts under {days} days old")
+    return (re.sub(r"Connected by keyword similarity >= [\d.]+", "They share nearly all their words", line.split("; embedding_used")[0])
+            .replace("Connected by", "They share").replace("PRs", "pull requests"))
 
 
 def spam(settings=None, crowd=None):
@@ -106,16 +109,18 @@ def spam(settings=None, crowd=None):
     row = {project: i for i, project in enumerate(world.projects)}
     prs = []
     for pr in net.prs:
-        when = parse_time(pr.created_at)
         account = net.accounts.get(pr.author)
-        age = (when - parse_time(account.created_at)).days if account else None
-        prs.append({"row": row[pr.project], "project": pr.project, "hour": round((when - world.start).total_seconds() / 3600, 2),
-                    "author": pr.author, "age": age, "title": pr.title[:90], "sent": pr.id in sent, "held": pr.id in held})
-    prs.sort(key=lambda pr: pr["sent"])  # the visitor's own are drawn last, on top
+        age = (parse_time(pr.created_at) - parse_time(account.created_at)).days if account else None
+        prs.append({"row": row[pr.project], "author": pr.author, "age": age, "title": pr.title[:90],
+                    "sent": pr.id in sent, "held": pr.id in held})
+    first = {pr.author: pr for pr in reversed(net.prs) if pr.id in sent}  # one pull request of each sender
+    examples = [{"title": pr.title, "body": re.sub(r"<!-- (.{24}).*?-->", r"<!-- \1… -->", pr.body)[:300]}
+                for pr in list(first.values())[-1:-3:-1]]
     caught, wrong = len(sent & held), len(held - sent)
     # The biggest campaign's own evidence, without the policy fingerprint, which means nothing to a visitor.
     evidence = [line for c in sorted(flagged, key=lambda c: -len(c.pr_ids))[:1] for line in c.evidence if "policy_hash" not in line]
-    return {"prs": prs, "rows": len(world.projects), "sent": len(sent), "caught": caught, "others": len(net.prs) - len(sent),
+    return {"prs": prs, "examples": examples, "projects": world.projects, "hit": len({pr.project for pr in net.prs if pr.id in sent}),
+            "accounts": len({pr.author for pr in net.prs if pr.id in sent}), "sent": len(sent), "caught": caught, "others": len(net.prs) - len(sent),
             "wrong": wrong, "evidence": [_in_words(line) for line in evidence],
             "missed": "" if crowd or caught == len(sent) else _why_missed(s, policy)}
 
@@ -123,22 +128,14 @@ def spam(settings=None, crowd=None):
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
 VIEWERS = ("web-framework", "image-tools", "new-project")
 FAKES = [f"made-up-{i}" for i in range(1, 11)]
-CLAIMS = [
-    {"id": "vouch", "label": "http-client vouches for Riya", "on": True},
-    {"id": "denounce", "label": "docs-site denounces Riya, with a link as evidence", "on": True},
-    {"id": "fake-vouch", "label": "10 made-up projects vouch for Riya", "on": False},
-    {"id": "fake-denounce", "label": "10 made-up projects denounce Riya", "on": False},
-    {"id": "infiltrate", "label": "tiny-plugin, trusted a little by web-framework, starts trusting the made-up projects", "on": False},
-]
+CLAIMS = ("vouch", "denounce", "fake-vouch", "fake-denounce")
 
 
 def _network(claims):
-    trusts = {"web-framework": {"http-client": 0.9, "tiny-plugin": 0.5}, "image-tools": {"docs-site": 0.9},
-              "http-client": {"docs-site": 0.9}}
-    if "infiltrate" in claims:
-        trusts["tiny-plugin"] = dict.fromkeys(FAKES, 1.0)
-    projects = {name: Project(name, name, [Trust(*edge) for edge in trusts.get(name, {}).items()])
-                for name in (*VIEWERS, "http-client", "docs-site", "tiny-plugin", *FAKES)}
+    """web-framework trusts http-client, image-tools trusts docs-site, new-project trusts nobody, nobody trusts the fakes."""
+    trusts = {"web-framework": "http-client", "image-tools": "docs-site"}
+    projects = {name: Project(name, name, [Trust(trusts[name], 0.9)] if name in trusts else [])
+                for name in (*VIEWERS, "http-client", "docs-site", *FAKES)}
     date, proof = "2026-11-01", "https://example.test/evidence"
     for claim, names in (("vouch", ["http-client"]), ("fake-vouch", FAKES)):
         for name in names if claim in claims else ():
@@ -152,25 +149,17 @@ def _network(claims):
 def trust(claims):
     """Three projects judge the same person, next to what simply counting votes would say."""
     net = _network(claims)
-    answers = []
-    for viewer in VIEWERS:
-        d = evaluate_author(net, viewer, "riya", now=NOW)
-        answers.append({"viewer": viewer, "decision": d.decision, "belief": round(d.belief, 2), "disbelief": round(d.disbelief, 2),
-                        "reasons": d.reasons, "ignored": len(d.ignored)})
-    return {"votes": naive_decision(naive_score(net, "riya")), "answers": answers}
+    return {"votes": naive_decision(naive_score(net, "riya")),
+            "answers": {viewer: evaluate_author(net, viewer, "riya", now=NOW).decision for viewer in VIEWERS}}
 
 
 def everything():
     """All that the page shows before (or without) starting Python: the presets, and every combination of claims."""
-    ids = [claim["id"] for claim in CLAIMS]
-    combos = [[name for i, name in enumerate(ids) if bits >> i & 1] for bits in range(2 ** len(ids))]
+    combos = [[name for i, name in enumerate(CLAIMS) if bits >> i & 1] for bits in range(2 ** len(CLAIMS))]
     return {
-        "default": DEFAULT, "limits": LIMITS, "claims": CLAIMS,
-        "presets": [{**p, "settings": {**DEFAULT, **p["settings"]},
-                     "result": spam(p["settings"], p["id"] if p.get("honest") else None)} for p in PRESETS],
+        "default": DEFAULT, "limits": LIMITS,
+        "presets": [{"id": p["id"], "honest": p.get("honest", False), "result": spam(p["settings"], p["id"] if p.get("honest") else None)} for p in PRESETS],
         "trust": {",".join(sorted(claims)): trust(claims) for claims in combos},
-        "maps": {key: [trust_map_svg(_network(claims), viewer) for viewer in VIEWERS]
-                 for key, claims in (("before", []), ("after", ["infiltrate"]))},
     }
 
 
