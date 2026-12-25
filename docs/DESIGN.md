@@ -156,30 +156,37 @@ body: {"model": "nomic-embed-text", "input": [text1, text2, ...]}
 → embedding vectors → L2-normalise → cosine similarity matrix E
 ```
 
-The two scores run on different scales, so they are **not** merged into one number. Two PRs are linked if
+Requests go to Ollama 32 texts at a time (30 s timeout each), each text once per run. If Ollama is unreachable → TF-IDF only,
+`embedding_used = False`.
 
-```
-TF-IDF(i,j) ≥ 0.85   (campaigns.similarity_threshold)     or     Ollama(i,j) ≥ 0.80   (campaigns.embedding_threshold)
-```
+**What counts as evidence.** PRs form a candidate group in one of three ways:
 
-Requests go to Ollama 32 texts at a time (30 s timeout each). If Ollama is unreachable → TF-IDF only,
-`embedding_used = False`. Linked PRs are grouped with union-find (connected components).
+| Shared | How | Can it flag? |
+|---|---|---|
+| Words | TF-IDF ≥ 0.85 (`campaigns.similarity_threshold`), connected directly or through others (union-find) | yes |
+| A link or a sentence | The same site, or `github.com/owner/repo`, or the same sentence of 8 or more words (`campaigns.payload`) | yes |
+| Meaning | Model similarity ≥ 0.76 to one central PR from a new account (`campaigns.embedding_threshold`) | no, reported only |
 
-**Why 0.80 for the model (measured, small and synthetic).** We wrote 30 ordinary PR descriptions (including
-look-alike typo fixes and dependency bumps) and 12 heavily reworded spam PRs with one intent, and measured:
+A shared link or sentence counts only if at least 70% of all people who use it are new accounts. That leaves out badges, template
+lines and tool footers that established people use too. Links to the project itself, pasted images, local addresses and four
+everyday sites are ignored. The biggest group is taken first, and each PR is used once.
 
-| Threshold | Spam PRs in one group (model) | Ordinary PR pairs linked (model) | Spam grouped by TF-IDF |
-|---|---|---|---|
-| 0.70 | 12 of 12 | 2 to 8 of 435 | none (every PR alone) |
-| 0.75 | 12 of 12 | 1 of 435 | none |
-| **0.80** | **11 to 12 of 12** | **0 to 1 of 435** | none |
-| 0.85 | 7 to 10 of 12 | 0 to 1 of 435 | none |
+**Why the model cannot flag.** In the hackathon version, model similarity ≥ 0.80 linked PRs, and links were chained. With the real
+model this flagged all 30 beginners who had each fixed a different typo, and joined 168 of 179 ordinary simulated PRs into one
+group. Requiring similarity to one central PR lowered that to 11 of 30. We then looked for a better threshold, using honest cases
+that we wrote only after choosing the candidates:
 
-At 0.85 the model starts to break the group apart; below 0.75 it links more ordinary PRs. 0.80 is the
-compromise. This is 42 hand-written descriptions, not a population estimate: tune it on your own data.
-The closest ordinary pairs are generic look-alikes (for example "Fix typos in docs" and "docs: correct
-spelling in CHANGELOG", 0.84). That is why similar text is only step 1: the cluster filters below, not the
-model, decide whether it is a campaign.
+| Threshold | Typo fixes | Broken links | Missing tests | Translations | Type hints | Reworded spam with the same link |
+|---|---|---|---|---|---|---|
+| 0.80 | 11 of 30 | 17 of 30 | 18 of 30 | 27 of 30 | 30 of 30 | 12 of 12 |
+| 0.86 | 0 of 30 | 17 of 30 | 0 of 30 | 0 of 30 | 30 of 30 | 8 of 12 |
+| 0.88 | 0 of 30 | 0 of 30 | 0 of 30 | 0 of 30 | 30 of 30 | 0 of 12 |
+
+No threshold separates them: short honest PRs really do sound alike. The shared link does, and needs no model.
+
+**Why 0.76 for the report.** Measured on 4,827 real PRs with every account treated as new (`scripts/measure_real.py model`). On the first half
+of the week, 0.74 was the lowest threshold that reported no real PR, and 0.72 reported 202. We took one step more as a margin. The
+second half, which was not used for the choice, confirmed it: 0 of 2,691 real PRs reported, 8 of 12 planted rewordings reported.
 
 **Established accounts are never swept in.** A cluster's members are only its new accounts (under 14 days
 at their first PR). An old maintainer whose PR happens to resemble the spam is not held for it, and neither
@@ -237,7 +244,7 @@ will be 0%, driving the score below 0.6.
 ### Evidence strings (human-readable)
 
 ```
-"38 PRs, 25 projects, 1h57m window, 100% accounts under 14 days"
+"36 PRs, 25 projects, 1h57m window, 100% accounts under 14 days"
 ```
 
 ---
@@ -322,7 +329,7 @@ an honest project that vouched for one bot loses half the weight of its other vo
 | `decision.hold_threshold` | 0.5 | d must reach this to trigger HOLD |
 | `decision.accept_threshold` | 0.5 | b must reach this to trigger ACCEPT |
 | `campaigns.similarity_threshold` | 0.85 | Minimum TF-IDF (keyword) similarity to link two PRs |
-| `campaigns.embedding_threshold` | 0.80 | Minimum `nomic-embed-text` similarity to link two PRs |
+| `campaigns.embedding_threshold` | 0.76 | Minimum `nomic-embed-text` similarity to one central PR, to report PRs as similar |
 | `campaigns.min_prs` | 8 | Minimum PRs in a campaign cluster |
 | `campaigns.min_projects` | 5 | Minimum distinct projects |
 | `campaigns.fanout_min_projects` | 5 | Projects one new account must hit inside the window to get a behavior flag |

@@ -66,8 +66,12 @@ def _diff(path, line):
     return f"--- a/{path}\n+++ b/{path}\n@@ -1,3 +1,3 @@\n-old line\n+{line}\n"
 
 
-def build_network():
-    """12 projects, 12 new accounts sending reworded spam, 30 old accounts sending ordinary PRs."""
+def build_network(same_link=True):
+    """12 projects, 12 new accounts sending reworded spam, 30 old accounts sending ordinary PRs.
+
+    With `same_link` every spam PR adds a link to the same site to the README, as real link spam does. Without it only
+    the reworded description is left.
+    """
     projects = {f"proj-{i + 1:02d}": Project(id=f"proj-{i + 1:02d}", name=f"proj-{i + 1:02d}") for i in range(12)}
     accounts, prs = {}, []
     for i, (title, body) in enumerate(SPAM):
@@ -75,7 +79,7 @@ def build_network():
         accounts[handle] = Account(handle=handle, created_at=(NOW - timedelta(days=3)).isoformat())
         prs.append(PR(id=f"spam-{i:02d}", project=f"proj-{i + 1:02d}", author=handle,
                       created_at=(NOW + timedelta(minutes=9 * i)).isoformat(), title=title, body=body,
-                      diff_text=_diff("README.md", f"- [tool](https://example.test/tool-{i})")))
+                      diff_text=_diff("README.md", f"- [tool](https://example.test/tool-{i})") if same_link else ""))
     for i, (title, body, path) in enumerate(HONEST):
         handle = f"regular-{i:02d}"
         accounts[handle] = Account(handle=handle, created_at=(NOW - timedelta(days=400 + 7 * i)).isoformat())
@@ -85,28 +89,32 @@ def build_network():
     return Network(projects=projects, accounts=accounts, prs=prs)
 
 
-def _summarise(campaigns):
-    flagged = [c for c in campaigns if c.flagged]
-    return {"flagged": bool(flagged),
-            "pr_ids": sorted(pr_id for c in flagged for pr_id in c.pr_ids),
-            "embedding_used": any(c.embedding_used for c in campaigns)}
+def _groups(net, use_embeddings):
+    """(flagged PR ids, PR ids that are only reported as similar, whether the model ran)."""
+    from .campaigns import pr_text
+    from .similarity import similarity_matrices
+
+    found = detect(net, use_embeddings)
+    flagged = {pr_id for c in found if c.flagged for pr_id in c.pr_ids}
+    ran = use_embeddings and similarity_matrices([pr_text(net.prs[0])], True)[1] is not None
+    return flagged, {pr_id for c in found for pr_id in c.pr_ids} - flagged, ran
 
 
 def run():
-    """Detect the campaign with keyword matching only, then with the model.
+    """What catches a message that was reworded twelve times: the link it carries, or the model?
 
-    `model_available` is False when Ollama or the model could not be reached; then `model_on` is not
-    a model result and must not be presented as one.
+    `model_available` is False when Ollama or the model could not be reached; the model's numbers are then None, never
+    a guess.
     """
-    net = build_network()
-    off = _summarise(detect(net, use_embeddings=False))
-    on = detect(net, use_embeddings=True)
-    from .similarity import similarity_matrices
-    from .campaigns import pr_text
-    available = similarity_matrices([pr_text(net.prs[0])], True)[1] is not None
-    return {"spam_prs": len(SPAM), "honest_prs": len(HONEST), "model_available": available,
-            "model_off": off, "model_on": _summarise(on) if available else None,
-            "spam_ids_found_with_model": (sorted(set(_summarise(on)["pr_ids"]) & {f"spam-{i:02d}" for i in range(len(SPAM))})
-                                          if available else []),
-            "honest_flagged_with_model": ([p for p in _summarise(on)["pr_ids"] if p.startswith("honest-")]
-                                          if available else [])}
+    linked, _, _ = _groups(build_network(), False)
+    plain, plain_similar, _ = _groups(build_network(same_link=False), False)
+    flagged, similar, ran = _groups(build_network(same_link=False), True)
+
+    def spam(ids):
+        return sum(pr_id.startswith("spam-") for pr_id in ids)
+    return {"spam_prs": len(SPAM), "honest_prs": len(HONEST), "model_available": ran,
+            "same_link": {"flagged_without_model": spam(linked), "honest_flagged": len(linked) - spam(linked)},
+            "words_only": {"flagged_without_model": spam(plain), "similar_without_model": spam(plain_similar),
+                           "flagged_with_model": spam(flagged) if ran else None,
+                           "similar_with_model": spam(similar) if ran else None,
+                           "honest_similar_with_model": len(similar) - spam(similar) if ran else None}}

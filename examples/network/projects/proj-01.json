@@ -159,5 +159,6 @@
       "date": "2026-10-21T20:00:00Z",
       "expires": null
     }
-  ]
+  ],
+  "public_key": "db91e2e4142d953fbc7ea1206c40b564090e420a01de4f855243add591d8f553"
 }

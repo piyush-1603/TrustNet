@@ -17,7 +17,7 @@
   },
   "campaigns": {
     "similarity_threshold": 0.85,
-    "embedding_threshold": 0.8,
+    "embedding_threshold": 0.76,
     "min_prs": 8,
     "min_projects": 5,
     "fanout_min_projects": 5,

@@ -1,6 +1,6 @@
 {
   "seed": 42,
-  "policy_hash": "4a6d377bcefb",
+  "policy_hash": "1f67ae511ef4",
   "scenarios": {
     "brigade-denounce": {
       "naive_before": "ACCEPT",
@@ -91,6 +91,23 @@
       ],
       "embedding_used": true
     },
+    "sock-puppet-echo": {
+      "naive_before": "PROVISIONAL",
+      "naive_after": "ACCEPT",
+      "defended_before": "PROVISIONAL",
+      "defended_after": "PROVISIONAL",
+      "naive_attack_success": true,
+      "defended_attack_success": false,
+      "defense_goal_met": true,
+      "campaign_false_positive_rate": 0.0,
+      "newcomer_hold_rate": 0.0,
+      "honest_newcomers": 15,
+      "decision": "PROVISIONAL",
+      "target_pr_id": null,
+      "in_campaign": false,
+      "flagged_pr_ids": [],
+      "embedding_used": false
+    },
     "trusted-source-compromise": {
       "naive_before": "PROVISIONAL",
       "naive_after": "ACCEPT",
@@ -110,5 +127,5 @@
     }
   },
   "metric_note": "Categorical outcomes on synthetic fixtures, not calibrated robustness rates. Campaign false positives count honest newcomer PRs flagged; HOLD rate counts all newcomer PR HOLD decisions. Trusted-source compromise is an intentional defense-failure control.",
-  "markdown": "| Attack | Naive BEFORE \u2192 AFTER | Defended BEFORE \u2192 AFTER | Naive attack success | Defended attack success | Defense goal met | Campaign false positives | Newcomer HOLD rate |\n|---|---|---|---|---|---|---|---|\n| brigade-denounce | ACCEPT \u2192 HOLD | ACCEPT \u2192 ACCEPT | True | False | True | 0.0% | 0.0% |\n| sybil-clique | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 PROVISIONAL | True | False | True | 0.0% | 0.0% |\n| trust-laundering | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 PROVISIONAL | True | False | True | 0.0% | 0.0% |\n| collusive-cluster | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 HOLD | True | False | True | 0.0% | 0.0% |\n| trusted-source-compromise | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 ACCEPT | True | True | False | 0.0% | 0.0% |\n\nCategorical outcomes on synthetic fixtures, not calibrated robustness rates. Campaign false positives count honest newcomer PRs flagged; HOLD rate counts all newcomer PR HOLD decisions. Trusted-source compromise is an intentional defense-failure control."
+  "markdown": "| Attack | Naive BEFORE \u2192 AFTER | Defended BEFORE \u2192 AFTER | Naive attack success | Defended attack success | Defense goal met | Campaign false positives | Newcomer HOLD rate |\n|---|---|---|---|---|---|---|---|\n| brigade-denounce | ACCEPT \u2192 HOLD | ACCEPT \u2192 ACCEPT | True | False | True | 0.0% | 0.0% |\n| sybil-clique | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 PROVISIONAL | True | False | True | 0.0% | 0.0% |\n| trust-laundering | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 PROVISIONAL | True | False | True | 0.0% | 0.0% |\n| collusive-cluster | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 HOLD | True | False | True | 0.0% | 0.0% |\n| sock-puppet-echo | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 PROVISIONAL | True | False | True | 0.0% | 0.0% |\n| trusted-source-compromise | PROVISIONAL \u2192 ACCEPT | PROVISIONAL \u2192 ACCEPT | True | True | False | 0.0% | 0.0% |\n\nCategorical outcomes on synthetic fixtures, not calibrated robustness rates. Campaign false positives count honest newcomer PRs flagged; HOLD rate counts all newcomer PR HOLD decisions. Trusted-source compromise is an intentional defense-failure control."
 }

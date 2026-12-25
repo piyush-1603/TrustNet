@@ -10,7 +10,7 @@ from trust_helpers import EVIDENCE, NOW, denounce, network, project
 from trustnet import benchmark
 from trustnet.campaigns import detect
 from trustnet.loaders import load_network, load_policy, parse_json, parse_project
-from trustnet.models import Account, Denounce, Vouch, is_link, parse_time
+from trustnet.models import PR, Account, Denounce, Network, Vouch, is_link, parse_time
 from trustnet.simulate import generate, write_network
 from trustnet.trust import evaluate_author, evaluate_pr, trust_map
 
@@ -250,3 +250,39 @@ def test_text_a_reader_cannot_see_does_not_hide_a_campaign(scenario):
     world.net.prs += world.spam
     flagged = {pr_id for c in detect(world.net, False) if c.flagged for pr_id in c.pr_ids}
     assert sum(pr.id in flagged for pr in world.spam) >= 30
+
+
+def senders(texts, days_old=2, projects=12):
+    """One PR per text, each from its own account, 9 minutes apart."""
+    accounts, prs = {}, []
+    for i, text in enumerate(texts):
+        name, when = f"u{i}", NOW + timedelta(minutes=9 * i)
+        accounts[name] = Account(name, when - timedelta(days=days_old))
+        prs.append(PR(f"pr-{i:02d}", f"owner{i % projects}/app", name, when, f"title{i} word{i * 7}", text, ""))
+    return Network({}, accounts, prs)
+
+
+def held(net):
+    return {pr_id for c in detect(net, False) if c.flagged for pr_id in c.pr_ids}
+
+
+def test_rewording_does_not_help_when_every_copy_carries_the_same_link_or_sentence():
+    words = [f"alpha{i} beta{i} gamma{i} delta{i}" for i in range(12)]
+    assert held(senders(words)) == set()
+    assert len(held(senders([f"{w} https://spam.test/{i}" for i, w in enumerate(words)]))) == 12
+    assert len(held(senders([f"{w} https://github.com/spammer/tool" for w in words]))) == 12
+    found = detect(senders([f"{w}\nEvery user of this project should really try our service." for w in words]), False)
+    assert len(found[0].pr_ids) == 12 and found[0].evidence[1].startswith("Connected by the same sentence")
+
+
+def test_a_link_that_established_people_use_too_is_not_a_sign_of_spam():
+    words = [f"alpha{i} beta{i} gamma{i} https://docs.example.test/{i}" for i in range(24)]
+    net = senders(words)
+    assert len(held(net)) == 24
+    for i in range(0, 24, 2):  # every second person has been around for years
+        net.accounts[f"u{i}"].created_at = "2019-01-01T00:00:00Z"
+    assert held(net) == set()
+
+
+def test_links_to_the_projects_own_pages_are_not_shared_links():
+    assert held(senders([f"Fixes https://github.com/owner{i}/app/issues/{i} alpha{i} beta{i}" for i in range(12)])) == set()

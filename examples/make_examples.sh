@@ -19,6 +19,7 @@ if ! curl -s -m 2 http://localhost:11434/api/tags >/dev/null 2>&1; then
         echo "==> Starting local Ollama server..."
         ollama serve >/dev/null 2>&1 &
         SERVER_PID=$!
+        trap 'kill "$SERVER_PID" 2>/dev/null' EXIT   # stop the server again, but only the one started here
         sleep 3
     else
         echo "ERROR: Ollama is not installed. Install it from https://ollama.com, then run: ollama pull nomic-embed-text" >&2
@@ -53,11 +54,11 @@ $PY -m trustnet evaluate --as proj-02 --pr pr-151 --network "$DIR/network" --no-
 echo "==> 2c. Evaluating a newcomer's PR (pr-203) as proj-01..."
 $PY -m trustnet evaluate --as proj-01 --pr pr-203 --network "$DIR/network" --json > "$DIR/evaluate_newcomer.json"
 
-echo "==> 2d. Ablation: the same reworded campaign with the model off and on..."
+echo "==> 2d. Ablation: what gives a reworded campaign away, its link or the model..."
 $PY -m trustnet ablation --json > "$DIR/ablation.json"
-ABL_OK=$($PY -c "import json; d=json.load(open('$DIR/ablation.json')); print(d['model_available'] and d['model_on']['flagged'] and not d['model_off']['flagged'] and not d['honest_flagged_with_model'])")
+ABL_OK=$($PY -c "import json; d=json.load(open('$DIR/ablation.json')); w=d['words_only']; print(d['model_available'] and w['similar_with_model'] > 0 and w['flagged_with_model'] == 0)")
 if [ "$ABL_OK" != "True" ]; then
-    echo "ERROR: ablation did not show the model finding what keyword matching misses." >&2
+    echo "ERROR: the ablation needs the real model, which must report the reworded spam and flag nobody." >&2
     exit 1
 fi
 

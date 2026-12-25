@@ -21,13 +21,13 @@ python -m trustnet github --repo ghostty-org/ghostty --pr <number>
 | | |
 |---|---|
 | Simulated network | 39 projects, 238 accounts, 217 PRs, with planted attacks and 15 newcomers |
-| Planted spam campaign | 38 PRs from 20 new accounts across 25 projects: 36 found with keyword matching, 38 with the open model (hackathon run) |
-| Reworded spam (`ablation`) | 12 of 12 found with the model on, 0 found with it off; 0 of 30 ordinary PRs flagged |
+| Planted spam campaign | 38 PRs from 20 new accounts across 25 projects: 36 found, no honest PR flagged |
+| Reworded spam (`ablation`) | 12 of 12 found when every copy carries the same link; with only the words left, the model reports 8 of 12 as similar and flags nobody |
 | Attack lab (`lab`) | 5 of 6 attacks defended; the 6th (a compromised trusted project) is a failing control, reported as such |
 | Newcomers | No history means PROVISIONAL (human review), never HOLD |
 | Real pull requests | 4,827 from 47 well-known projects, first week of October 2026: 0 flagged; 12 of 12 spam PRs planted among them found ([details](docs/ROADMAP.md#4-measured-on-real-pull-requests)) |
-| Attacks on our own code | 30 bugs found and fixed after the hackathon ([list](docs/ROADMAP.md)) |
-| Tests | 331 pass without Ollama or internet (1 more needs Ollama) |
+| Attacks on our own code | 34 bugs found and fixed after the hackathon ([list](docs/ROADMAP.md)) |
+| Tests | 347 pass without Ollama or internet (1 more needs Ollama) |
 
 Except for the row on real pull requests, all figures come from synthetic data. They are regression results, not evidence of
 general attack resistance.
@@ -49,9 +49,9 @@ general attack resistance.
    matches, it is recent, and that project already trusts the issuer. It weighs as much as a denounce, no more.
 5. **Vouching for spam costs you.** If a project vouched for an account that is later flagged in a
    campaign, its other vouches count half. Projects that merely received the spam are not penalised.
-6. **A real open model, kept in its place.** `nomic-embed-text` (via Ollama) catches heavily reworded spam
-   that keyword matching misses entirely (`python -m trustnet ablation` runs both side by side);
-   deterministic rules in `policy.json` make every decision, and every decision shows its trust path.
+6. **A real open model, kept in its place.** `nomic-embed-text` (via Ollama) reports PRs that say the same thing in other
+   words, but it cannot hold anyone. We tried that, and it held honest beginners whose typo fixes sound alike. Rules in
+   `policy.json` make every decision, and every decision shows its trust path.
 7. **A second alarm that ignores the text.** One new account opening PRs in five or more projects within
    six hours is flagged even when no two PRs share a word (`python -m trustnet fanout`). A strong vouch from
    a trusted project overrides it, so a vouched newcomer who is just getting started is not held.
@@ -91,6 +91,8 @@ python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt       # or: pip install .   which also adds a `trustnet` command
 ```
 
+If your Ollama server runs elsewhere, set `TRUSTNET_OLLAMA` to its address (default `http://localhost:11434`).
+
 To enable the `nomic-embed-text` embedding path (optional but recommended for the demo):
 
 ```bash
@@ -121,7 +123,7 @@ python -m trustnet keygen --as proj-01 --key proj-01.key
 python -m trustnet advisory --as proj-01 --key proj-01.key --out advisory.json
 python -m trustnet evaluate --as proj-02 --pr pr-151 --no-local-detection --advisory advisory.json
 
-# 3c. What does the open model add? Same reworded campaign, model off vs on
+# 3c. What gives a reworded campaign away: the link it carries, or the open model?
 python -m trustnet ablation
 
 # 3d. A spammer who never repeats a word: text-independent behavior flag
@@ -157,7 +159,7 @@ Then add a workflow. The result appears on the run's summary page.
 ```yaml
 on:
   pull_request_target:
-    types: [opened, reopened]
+    types: [opened, reopened, edited]
 permissions:
   contents: read
   pull-requests: read
@@ -186,12 +188,12 @@ jobs:
 | `evaluate ... --advisory FILE` | Also imports a campaign advisory; honored only if its issuer is trusted. Repeatable. |
 | `evaluate ... --no-local-detection` | Skips the local detector, to show what an imported advisory alone does |
 | `github --repo OWNER/REPO --pr N` | Evaluates a real pull request; `--scan` also looks for campaigns in the trusted projects |
-| `campaigns` | Clusters near-duplicate PRs and flags coordinated campaigns |
+| `campaigns` | Finds PRs that share their text, a link or a sentence, and flags coordinated campaigns |
 | `keygen --key FILE [--as PROJ]` | Creates a signing key; `--as` adds the public half to that project's record |
 | `advisory --as PROJ --key FILE --out FILE` | Publishes the flagged campaigns as a signed advisory file |
-| `benchmark` | Measures the campaign detector on 13 attack variants and 6 honest look-alikes |
+| `benchmark` | Measures the campaign detector on 14 attack variants and 8 honest look-alikes |
 | `fanout` | Three people, ten different PRs each: shows the text-independent behavior flag and the vouch override |
-| `ablation` | Same reworded campaign with the model off and on: shows what the model adds |
+| `ablation` | One reworded campaign: found by the link it carries, or only reported by the model |
 | `lab` | Runs six synthetic attack scenarios (five defended, one failing control); prints naive vs defended decisions |
 | `report` | Writes one offline HTML file: a drawn trust map and a searchable explorer of projects, PR decisions with trust paths, campaigns and the lab fixtures |
 
@@ -285,48 +287,46 @@ not on any global score.
 
 ### 6. Why is AI text detection alone not enough?
 
-A spam campaign can reword its PRs, defeating keyword filters. TrustNet compares each PR's
-title, description and a short view of its change (at most 1,500 characters) using
-`nomic-embed-text` embeddings, with TF-IDF as the offline fallback. Only text a reader can see is compared: HTML comments,
-invisible characters and look-alike letters from other alphabets are removed first. Reworded variants of one
-message share almost no words (keyword score about 0.1) but score about 0.8 to 0.9 with the model.
-`python -m trustnet ablation` shows it: the same 12 reworded PRs are missed with the model off and
-found with it on, with no ordinary PR flagged. The campaign detector then checks account ages,
-project spread and timing.
+Because honest beginners sound alike and spammers can reword. We measured both.
 
-How well that works, keyword matching only, five random networks per row (`trustnet benchmark --no-embeddings`).
-"Before" is the hackathon version on the same data:
+TrustNet looks for something that new accounts **share** across projects in a short time:
+
+1. nearly all their words (TF-IDF),
+2. the same link or the same whole sentence. A spammer can reword everything else, but every copy must carry what it is
+   advertising,
+3. similar meaning, using `nomic-embed-text` embeddings.
+
+The first two can lead to HOLD, together with account age, project spread and timing. The third is only reported. In our first
+run with the real model, meaning alone flagged all 30 beginners who had each fixed a different typo, and no threshold solved
+it. Only text a reader can see is compared: hidden comments, invisible characters and look-alike letters are removed first.
+
+How well that works, five random networks per row (`trustnet benchmark --no-embeddings`). "Before" is the hackathon version:
 
 | Scenario | Spam found before | Spam found now |
 |---|---|---|
 | 38 near-identical PRs in 2 hours | 95% | 95% |
 | The same, plus one copy from the day before | 0% | 92% |
 | Spread over 10 hours | 0% | 95% |
+| Spread over 2 days | 0% | 66% |
 | 15 aged accounts mixed in | 0% | 86% |
-| Spread over 2 days | 0% | 56% |
 | Different text every time, 10 projects per account | 100% | 100% |
 | Random hidden text (HTML comment) in every copy | 0% | 95% |
 | Look-alike letters and invisible characters | 0% | 95% |
-| 60 random visible words in every copy | 0% | 0% |
+| 60 random visible words in every copy | 0% | 100% |
+| Every PR reworded, all with the same link | 0% | 100% |
 | Spread over 10 days | 0% | 6% |
-| Only old accounts, only 4 projects, or every PR reworded | 0% | 0% |
+| Only old accounts, only 4 projects, or every PR reworded without a link | 0% | 0% |
 
-No honest PR is flagged in five of the six honest scenarios. One of them used to fail: 25 beginners who kept GitHub's
-default title ("Update README.md") were all flagged. The sixth still fails: a workshop where 25 beginners send the same
-text to 25 projects is flagged, because it looks exactly like a campaign.
+No honest PR is flagged in seven of the eight honest scenarios, among them typo fixes, similar beginner tasks and people who
+use the same coding tool. The eighth is a workshop where 25 beginners send the same text to 25 projects: it is flagged,
+because it looks exactly like a campaign.
 
 **On real pull requests** the question we can answer is how much ordinary traffic gets flagged: 0 of 4,827 PRs that people
 sent to 47 well-known projects in the first week of October 2026. Only 47 of them came from accounts under 14 days old, and
 nobody has labelled the spam, so this says little about how much real spam would be found
 ([method and limits](docs/ROADMAP.md#4-measured-on-real-pull-requests)).
 
-Honest limits: the model's score threshold (0.80) was chosen on 42 hand-written descriptions, not a
-population; generic look-alike PRs (such as typo fixes) can score high, so similar text alone never
-flags anything.
-
-Crucially, the model only supplies a similarity score. All trust and campaign decisions
-are made by **deterministic rules** in `policy.json`. This keeps the system auditable and
-explainable.
+All trust and campaign decisions are made by **deterministic rules** in `policy.json`, which keeps the system auditable.
 
 ### 7. How do projects exchange trust information?
 
@@ -364,8 +364,8 @@ the viewer trusts strongly that turns malicious.
 |---|---|
 | Public vouch and denounce records per project | `.github/VOUCHED.td` on GitHub, or `network/projects/<id>.json`, both validated |
 | Projects exchange trust information | Trust edges between projects, plus signed campaign advisories (`keygen`, `advisory`, `--advisory`) |
-| Identify suspicious patterns across projects | Campaign detector (text similarity, project spread, time window, account age) and a text-independent fan-out flag for one new account across many projects |
-| Detect coordinated spam campaigns | `campaigns`; `benchmark` measures 13 ways to run or hide one |
+| Identify suspicious patterns across projects | Campaign detector (shared text, link or sentence, project spread, time window, account age) and a text-independent fan-out flag for one new account across many projects |
+| Detect coordinated spam campaigns | `campaigns`; `benchmark` measures 14 ways to run or hide one |
 | No central authority | Decisions are computed per viewer from public files; advisories only count from trusted issuers |
 | Fair evaluation of new contributors | PROVISIONAL, never HOLD for lack of history; path-to-trust hint |
 | Do not exclude legitimate newcomers | 15 simulated newcomers: 0 HOLD; legitimate bulk bump not flagged |
@@ -379,7 +379,7 @@ the viewer trusts strongly that turns malicious.
 ## Testing
 
 ```bash
-pytest -q          # 331 tests, no Ollama or internet needed
+pytest -q          # 347 tests, no Ollama or internet needed
 ```
 
 CI runs the same command on every pull request (Python 3.11). Tests cover the trust formulas and every decision
@@ -387,7 +387,7 @@ rule (including the newcomer, brigade and expiry cases), the loaders' validation
 thresholds, advisories, the behavior alarm, the lab, the report, and the command-line interface. The model call is
 mocked in tests so CI never depends on Ollama; one extra test (`tests/test_ablation.py`) calls the real model and is
 skipped when Ollama is not running. The proof that the real model was used is in `examples/`
-(`campaigns.json` and `ablation.json` show `embedding_used: true`), and `make_examples.sh` refuses to finish otherwise.
+(`campaigns.json` shows `embedding_used: true`, `ablation.json` shows `model_available: true`), and `make_examples.sh` refuses to finish otherwise.
 
 ---
 
@@ -398,7 +398,8 @@ skipped when Ollama is not running. The proof that the real model was used is in
   trust network to measure either.
 - **Cohort bursts:** many new accounts that each send a single, different PR to a different project are not
   detected. Only one account hitting many projects, or near-identical text, is.
-- **Random visible text:** a spammer who pads every copy with different visible words is not caught by keyword matching.
+- **Reworded spam without a link:** if every copy is reworded and they share no link or sentence, nobody is held. The model
+  can only report that they sound alike.
 - **Slow or bought accounts:** campaigns spread over many days, or run from old accounts, mostly get through.
   See the full list of limits in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **Calibrated thresholds:** All numbers in `policy.json` are our own defaults, tuned on our own
@@ -429,11 +430,11 @@ trustnet/             Python package
   advisory.py         build, sign, load and verify campaign advisories
   github.py           evaluate a real pull request (read-only GitHub client)
   vouchfile.py        reads Ghostty-style VOUCHED.td files
-  benchmark.py        campaign detector on 19 attack and look-alike scenarios
+  benchmark.py        campaign detector on 22 attack and look-alike scenarios
   visible.py          what a reader sees: drops hidden text and look-alike letters before comparing
   similarity.py       TF-IDF + nomic-embed-text cosine similarity (batched, with fallback)
   campaigns.py        text-campaign detector and the text-independent behavior (fan-out) alarm
-  ablation.py         same reworded campaign with the model off and on
+  ablation.py         one reworded campaign: its shared link against the model
   fanout_demo.py      demo of the behavior alarm and the vouch override
   lab.py              adversarial lab (naive vs defended, six scenarios)
   simulate.py         seeded network generator
@@ -443,7 +444,7 @@ trustnet/             Python package
 policy.json           every numeric threshold, with a hash printed in outputs
 action.yml            GitHub Action wrapper around `trustnet github`
 scripts/measure_real.py  how often real pull requests get flagged (totals only)
-tests/                331 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
+tests/                347 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
                       fanout, lab, simulate, report, CLI, and four hand-made fixture networks
 docs/
   PLAN.md             build plan, data contract, decision log

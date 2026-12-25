@@ -4,7 +4,7 @@
   "author": "frank-b001",
   "decision": "ACCEPT",
   "belief": 0.8554112,
-  "disbelief": 0.0,
+  "disbelief": 0,
   "uncertainty": 0.14458879999999996,
   "reasons": [
     "vouched by proj-01 (strength 0.80, path proj-01)",

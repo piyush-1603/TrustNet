@@ -131,7 +131,7 @@ python -m trustnet campaigns
 ```
 
 **Say:**
-> "The campaign detector found one flagged cluster: 38 PRs, 25 projects,
+> "The campaign detector found one flagged cluster: 36 PRs, 25 projects,
 > under 2 hours, every author with an account younger than 14 days.
 > Score 1.00 — above the 0.6 threshold. Every author in that cluster
 > gets HOLD, even if their individual PR looks fine.
@@ -140,8 +140,8 @@ python -m trustnet campaigns
 **Point to:**
 ```
 campaign-...  [FLAGGED]  score=1.00
-  * 38 PRs, 25 projects, 1h57m window, 100% accounts under 14 days
-  * Connected text similarity >= 0.85; embedding_used=true
+  * 36 PRs, 25 projects, 1h57m window, 100% accounts under 14 days
+  * Connected by keyword similarity >= 0.85; embedding_used=true
 ```
 
 🔴 **Fallback:** `cat examples/campaigns.json` — show the pre-run output.
@@ -268,24 +268,24 @@ open report.html        # macOS; use xdg-open on Linux
 python -m trustnet ablation
 ```
 
-> "Here is what the model adds. One spam message, reworded twelve ways, from twelve
-> new accounts to twelve projects. With the model off, keyword matching links
-> nothing — not flagged. With the model on, all twelve are found, and none of the
-> thirty ordinary PRs are flagged. The score line was chosen on a small set of
-> examples we wrote ourselves, so we don't claim more than that."
+> "Can a spammer just reword the message? Here is one message, reworded twelve ways, from twelve new accounts to
+> twelve projects. Keyword matching sees nothing. But every copy still has to carry the link it is advertising, and that
+> gives all twelve away, without any AI. If there is no link, the model can tell us that the texts mean the same thing. We only
+> report that and hold nobody for it: when we let the model decide, it held thirty beginners who had fixed different typos."
 
 **Point to:**
 ```
-Model OFF (keyword matching only): not flagged  (0 PRs linked)
-Model ON  (nomic-embed-text)     : FLAGGED  (12 of 12 spam PRs found, 0 ordinary PRs wrongly flagged)
+Every copy carries the same link, no model   : 12 of 12 flagged, 0 ordinary PRs wrongly flagged
+Only the words are left, no model            : 0 of 12 flagged
+Only the words are left, nomic-embed-text    : 8 of 12 reported as similar (never flagged for that alone)
 ```
 
-🔴 **Fallback:** `cat examples/ablation.json`. If Ollama is down the ON line says "unavailable" — say so; do not claim a model result.
+🔴 **Fallback:** `cat examples/ablation.json`. If Ollama is down the model line says "unavailable" — say so; do not claim a model result.
 
 > "Tests cover every decision rule, the TF-IDF fallback, the campaign
 > detector, and the full lab. CI runs on GitHub Actions with Python 3.11.
-> We have not built a web server, live GitHub integration, or a vouch-file
-> adapter — those are cut features we documented honestly."
+> There is no web server, by design. `trustnet github` reads real pull requests and
+> VOUCHED.td files, but it only reads: it never comments, closes or blocks."
 
 ---
 
@@ -303,11 +303,11 @@ or to run any command a judge asks for. See Q&A cards below.
 | If A trusts B and B trusts C, how much does A trust C? | `0.9 × 0.9 × 0.6 = 0.486` — multiply weights, 0.6 decay per hop after the first, max 3 hops | `docs/DESIGN.md §1` |
 | How do you stop fake denounces? | Denounces from projects with trust < 0.25 are ignored. You see them listed as "ignored: source not trusted" | Brigade output in terminal |
 | What happens to a brand-new contributor? | Belief=0, disbelief=0, uncertainty=1 → PROVISIONAL. Never HOLD just for being new | Newcomer eval output |
-| Why not just detect AI-written text? | Reworded spam beats keyword and many classifier approaches. Embeddings catch semantic similarity even when wording changes. But the model only scores similarity — rules decide | `docs/DESIGN.md §4` |
+| Why not just detect AI-written text? | Honest beginners sound alike: our model held 30 people who had fixed different typos. So similar meaning is only reported; a shared text, link or sentence is the evidence | `docs/DESIGN.md §4` |
 | Where is the decentralization? | Same PR, two projects, two decisions. No central authority. Each project picks who it trusts | 3c output in terminal |
 | Which model and why? | `nomic-embed-text` via Ollama — open-weight, local, no API key, falls back to TF-IDF if down | `HACKATHON.md` |
-| What about false positives & attacks? | Synthetic regressions show 0% FP on honest newcomers. Across 5 attack fixtures, naive counting loses all 5. TrustNet defends 4, and we openly document the 5th (compromised trusted ally) as an explicit limitation | Lab table, `docs/SLIDES.md` Slide 7 |
-| What if projects collude? | Collusive-cluster scenario in the lab. Mutual vouching is bounded by top-k=3 and the 0.6 hop decay | Lab table, `docs/DESIGN.md §2` |
+| What about false positives & attacks? | 0 of 4,827 real PRs were flagged, but few came from new accounts, and a workshop that sends the same text everywhere is still flagged. In the lab, naive counting loses all 6 attacks; TrustNet defends 5, and the 6th (a compromised trusted ally) is a documented limit | Lab table, `docs/SLIDES.md` Slide 7 |
+| What if projects collude? | Collusive-cluster scenario in the lab. Everything that arrives through one trusted project counts for at most that project's own word | Lab table, `docs/DESIGN.md §2` |
 
 ---
 

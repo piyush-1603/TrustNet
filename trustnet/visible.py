@@ -22,6 +22,10 @@ _LOOKALIKES = str.maketrans(
 _REFERENCE = re.compile(r""" {0,3}\[[^\]]+\]:\s*\S+(\s+("[^"]*"|'[^']*'|\([^()]*\)))?\s*""")
 _TAG = re.compile(r"""</[A-Za-z][A-Za-z0-9-]*\s*>|"""
                   r"""<[A-Za-z][A-Za-z0-9-]*(\s+[A-Za-z_:][\w.:-]*(\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*/?>""")
+_CODE_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org"}  # one site, many unrelated owners
+# Tool footers and local addresses. Measured: the only link targets shared by 5 or more of 47 real projects in a week.
+_EVERYDAY = {"claude.com", "claude.ai", "localhost", "127.0.0.1", "raw.githubusercontent.com"}
+_LINK = re.compile(r"https?://(?:www\.)?([a-z0-9][a-z0-9.-]*[a-z0-9])(?::\d+)?((?:/[\w.~-]+){0,2})", re.IGNORECASE)
 _URL = re.compile(r"https?://([^\s/?#)>\]]+)[^\s)>\]]*", re.IGNORECASE)
 
 
@@ -71,3 +75,23 @@ def visible(markdown):
     """
     text = _without_references(_without_comments(markdown[:MAX_INPUT].replace("\r\n", "\n")))
     return _URL.sub(r"\1", plain(_TAG.sub(" ", text))).strip()
+
+
+def links(markdown):
+    """Where a text sends its reader: site names, or "github.com/owner/repo" on sites that host everybody's code."""
+    found = set()
+    for site, path in _LINK.findall(plain(_without_comments(markdown[:MAX_INPUT]))):
+        site, path = site.lower(), path.lower().strip("/")
+        if site in _EVERYDAY:
+            continue
+        if site not in _CODE_HOSTS:
+            found.add(site)
+        elif "/" in path and not path.startswith("user-attachments/"):  # that is where GitHub keeps pasted images
+            found.add(f"{site}/{path}")
+    return found
+
+
+def sentences(markdown, words=8):
+    """The sentences and lines with at least `words` words, in lower case and without punctuation."""
+    found = (re.findall(r"\w+", part.casefold()) for part in re.split(r"[.!?]\s|\n", visible(markdown)))
+    return {" ".join(part) for part in found if len(part) >= words}

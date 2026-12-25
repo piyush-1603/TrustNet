@@ -110,6 +110,7 @@ Append a line when a decision changes. Shaurya edits this.
 - After the hackathon (full list in `docs/ROADMAP.md`). Contract additions, all optional or additive: `Project.public_key`, `models.handle_key`, policy keys `campaigns.slow_window_hours`, `slow_factor`, `min_young_authors` and section `advisory`. Behavior changes: advisories must be signed and weigh as a denounce (they were an automatic HOLD); a vouched member of a text campaign is PROVISIONAL (was HOLD) because PR text can be copied to frame someone; a project's own denounce needs no evidence link.
 - `trustnet github` reads real repositories and never writes to them.
 - Second hardening round (`docs/ROADMAP.md`, bugs 14 to 30). Changed decisions: the viewer's own denounce is final for that viewer; a project that both vouched and denounced counts once, with its newer record (this replaces "counts in both" above); everything reached through one directly trusted project counts for at most that project's own word; only text a reader can see is compared. New policy keys `trust.vouch_fresh_days` and `trust.stale_vouch_factor`; new modules `visible.py` and `graph.py`; `trust.trust_map` returns all trust values at once. `project_trust` and the data files are unchanged.
+- After the first run with the real model: similar meaning alone is reported and never flags anyone (this replaces "model scores link PRs" above), because it held honest beginners. A shared link or whole sentence counts as evidence instead. `campaigns.embedding_threshold` now only controls the report.
 
 ## Open questions
 

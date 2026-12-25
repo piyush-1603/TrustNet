@@ -5,7 +5,7 @@ import pytest
 
 from trustnet.models import PR
 from trustnet.campaigns import pr_text
-from trustnet.visible import plain, visible
+from trustnet.visible import links, plain, sentences, visible
 
 HIDDEN = [
     "<!-- x1 y2 z3 -->Buy now", "Buy now<!-- a\nb\nc -->", "Buy now\n<!-- never closed x1 y2", "<!-->Buy now",
@@ -53,3 +53,23 @@ def test_a_title_github_wrote_says_nothing_unless_there_is_more():
         assert pr_text(pr(title)) == pr_text(pr(title, "<!-- template -->")) == ""
     assert pr_text(pr("Update README.md", "Adds my link")) and pr_text(pr("Update README.md", "", "+my link"))
     assert pr_text(pr("Update the README with my link"))
+
+
+def test_links_are_named_by_site_and_on_code_hosts_by_repository():
+    text = ("https://www.Spam.test/a?x=1 http://spam.test:8080/b https://github.com/Evil/Tool/releases "
+            "<!-- https://hidden.test --> https://github.com/evil https://sp\u200bam2.test")
+    assert links(text) == {"spam.test", "github.com/evil/tool", "spam2.test"}
+    assert links("https://claude.com/claude-code http://localhost:3000/x https://github.com/user-attachments/assets/1") == set()
+
+
+def test_only_whole_sentences_count_as_shared_text():
+    text = "Short line.\nPlease look at our amazing new service for all users! Thanks\n<!-- one two three four five six seven eight nine -->"
+    assert sentences(text) == {"please look at our amazing new service for all users"}
+
+
+@pytest.mark.parametrize("text", ["https://" * 9000, "https://" + "a-" * 35000, "https://a" + "/b" * 34000, "a. " * 23000, "\n" * 70000,
+                                  ("https://" + "a." * 20 + "\n") * 1400, "word " * 14000])
+def test_hostile_text_cannot_slow_down_link_and_sentence_search(text):
+    start = time.perf_counter()
+    links(text), sentences(text)
+    assert time.perf_counter() - start < 1

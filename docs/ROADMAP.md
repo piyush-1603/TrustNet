@@ -15,7 +15,7 @@ shared signal can also be used as a weapon.
 | Public vouch and denounce records | Own JSON format only | Also reads real `VOUCHED.td` files (Ghostty's Vouch format) |
 | Projects exchange trust information | Files copied by hand, unsigned | Read directly from each project's repository; advisories are signed and expire |
 | Suspicious patterns across projects | Simulated data only | Also a real author's public PRs across GitHub |
-| Detect coordinated campaigns | Easy to hide from (section 2) | Fast and slow windows, only visible text compared; measured on 19 scenarios |
+| Detect coordinated campaigns | Easy to hide from (section 2) | Fast and slow windows, only visible text compared; measured on 22 scenarios |
 | No central authority | Yes | Yes. GitHub hosts the files, but no TrustNet server exists |
 | Fair to newcomers | No history is never HOLD | Same, and a vouched person cannot be framed into HOLD |
 
@@ -23,7 +23,8 @@ Answers to the problem's design questions are in the README under "Design decisi
 
 ## 2. Bugs found by attacking our own code
 
-Each one was reproduced first, then fixed. Rows 1 to 13 are from the first round, 14 to 30 from the second.
+Each one was reproduced first, then fixed. Rows 1 to 13 are from the first round, 14 to 30 from the second,
+and 31 to 34 from the first run with the real embedding model.
 
 | # | Attack or input | Result before | Now |
 |---|---|---|---|
@@ -57,6 +58,10 @@ Each one was reproduced first, then fixed. Rows 1 to 13 are from the first round
 | 28 | A 50 MB vouch file | Read completely | Stops at 1 MB with a warning |
 | 29 | 50 projects that all trust each other | About 1 second per decision, growing with the cube | Under 0.01 seconds |
 | 30 | Reading the HTML report | It said there was no GitHub support and advisories were unsigned | Corrected |
+| 31 | Model on: 30 newcomers each fix a different typo | All 30 flagged, because similarity was chained through in-between texts | None flagged: similar meaning is reported, never held |
+| 32 | Edit a pull request into spam after the Action checked it | Never checked again | The Action runs again on every edit |
+| 33 | Our own claim that the model finds 12 of 12 reworded spam PRs | True only when all copies contain the same code change | Corrected: the shared change was the evidence, not the model |
+| 34 | Random visible words, or rewording, around the same advertised link | 0 found without the model | Campaign found: the link or sentence gives it away |
 
 ## 3. Known limits
 
@@ -66,11 +71,10 @@ These are open problems, not oversights. The benchmark keeps the first four visi
 - **Very slow campaigns** (days to weeks) mostly get through.
 - **Beginner workshops** that send the same text to many projects look exactly like a campaign and are flagged.
   HOLD asks a person to look; it must never close a PR automatically.
-- **Fully reworded spam** needs the embedding model; keyword matching finds none of it.
+- **Fully reworded spam** that shares no link or sentence is only reported by the model, never held.
 - **A trusted project that turns malicious** can still get someone accepted (the lab's failing control).
 - **Framing an unvouched newcomer** by copying their PR still gets them held for review. It also halves the weight of
   other vouches from projects that vouched for a framed person.
-- **Random visible text** in every copy defeats keyword matching. It also makes the spam look odd to a reader.
 - **Renamed repositories:** trust is given to a name. If a project is renamed and someone else takes the old name, they
   inherit the trust until the list is updated.
 - **Thresholds** are tuned on synthetic data. Section 4 measures how much real traffic they flag, not how much spam they find.
@@ -88,12 +92,27 @@ default policy:
 | Evaluated | 4,827 from 2,084 people in 47 projects |
 | Of these, from accounts under 14 days old | 47 |
 | **Flagged** | **0** |
+| Flagged if we pretend that a random 10%, 30% or 50% of the people are new (15 draws) | 0 |
 | Flagged if we pretend that every account is new | 0 |
 | Check: 12 spam PRs planted in the same traffic | 12 found, no real PR flagged with them |
 | People who sent PRs to 5 or more of these projects in the whole week | 3 |
 
-What this shows: in ordinary traffic, unrelated people do not send matching text to five projects within six hours, so the
-detector stays quiet even without the account-age rule.
+What this shows: in ordinary traffic, unrelated people do not send matching text, links or sentences to five projects within six
+hours, so the detector stays quiet even without the account-age rule. Of 32,146 different links and sentences, two came close:
+the footer of a coding tool and GitHub's address for pasted images. We then put the few everyday sites on an ignore list, so
+the last row is no longer an independent test of the link rule.
+
+**The embedding model on the same data.** It only reports PRs as similar in meaning and flags nobody. Every account counts as new,
+and 12 reworded spam PRs without a common link are planted in each half of the week. The threshold was chosen on the first half:
+
+| Threshold | First half: real PRs reported | Reworded spam reported | Second half: real PRs reported | Reworded spam reported |
+|---|---|---|---|---|
+| 0.72 | 202 of 2,136 | 10 of 12 | 146 of 2,691 | 4 of 12 |
+| 0.74 | 0 | 9 of 12 | 0 | 4 of 12 |
+| **0.76** | **0** | **8 of 12** | **0** | **8 of 12** |
+| 0.78 | 0 | 8 of 12 | 0 | 8 of 12 |
+| 0.80 (before) | 0 | 0 | 0 | 0 |
+
 
 What it does not show:
 
@@ -108,6 +127,6 @@ Account ages are estimated from account numbers, which GitHub gives out in order
 
 1. Ask one real maintainer to run the Action for a month and record where it was wrong. This is the only way to learn how much
    real spam it finds.
-2. Regenerate `examples/` with the embedding model (`bash examples/make_examples.sh`), then host `report.html` on GitHub Pages.
+2. Host `examples/report.html` on GitHub Pages, so that people can look at it without installing anything.
 3. Label a sample of real spam by hand (for example PRs that projects marked `spam` or `invalid`) and measure detection on it.
 4. Accept an optional repository number next to the name in `trustnet.json`, so a renamed repository cannot be impersonated.

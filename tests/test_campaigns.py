@@ -62,7 +62,8 @@ def test_paraphrased_spam_clusters_with_mocked_embeddings(contract, monkeypatch)
     monkeypatch.setattr('trustnet.similarity.requests.post', Mock(return_value=Mock(
         json=lambda: {'embeddings': [[1., 0.]] * len(net.prs)})))
     found = campaigns.detect(net)
-    assert len(found) == 1 and found[0].flagged and found[0].embedding_used
+    assert len(found) == 1 and len(found[0].pr_ids) == 20 and found[0].embedding_used
+    assert not found[0].flagged and "never flagged" in found[0].evidence[1]  # similar meaning alone holds nobody
 
 
 @pytest.mark.parametrize('case', ['small', 'few_projects', 'late', 'old', 'missing', 'future', 'age_boundary'])
@@ -146,8 +147,31 @@ def test_model_and_keyword_scores_use_their_own_thresholds(contract, monkeypatch
     monkeypatch.setattr(campaigns, 'similarity_matrices', lambda texts, use: (scores, None))
     assert campaigns.detect(net) == []                      # 0.82 keyword similarity is below 0.85
     monkeypatch.setattr(campaigns, 'similarity_matrices', lambda texts, use: (np.eye(n), scores))
-    found = campaigns.detect(net)                           # 0.82 model similarity is above 0.80
-    assert len(found) == 1 and found[0].embedding_used and "model similarity >= 0.8" in found[0].evidence[1]
+    found = campaigns.detect(net)                           # 0.82 model similarity is above 0.76
+    assert len(found) == 1 and found[0].embedding_used and "central PR >= 0.76" in found[0].evidence[1]
+
+
+def test_model_links_do_not_chain_texts_that_have_little_in_common(contract, monkeypatch):
+    net = network(count=20)
+    chain = np.eye(20)
+    for i in range(19):
+        chain[i, i + 1] = chain[i + 1, i] = .9  # each PR resembles only its neighbours
+    monkeypatch.setattr(campaigns, 'similarity_matrices', lambda texts, use: (np.eye(20), chain))
+    assert campaigns.detect(net) == []
+    star = np.eye(20)
+    star[7, :12] = star[:12, 7] = .9  # twelve PRs resemble one and the same PR
+    monkeypatch.setattr(campaigns, 'similarity_matrices', lambda texts, use: (np.eye(20), star))
+    found = campaigns.detect(net)
+    assert len(found) == 1 and len(found[0].pr_ids) == 12
+
+
+def test_two_campaigns_at_once_are_reported_separately_and_share_no_pr(contract, monkeypatch):
+    net = network(count=20)
+    scores = np.eye(20)
+    scores[:10, :10] = scores[10:, 10:] = .9
+    monkeypatch.setattr(campaigns, 'similarity_matrices', lambda texts, use: (np.eye(20), scores))
+    first, second = campaigns.detect(net)
+    assert len(first.pr_ids) == len(second.pr_ids) == 10 and not set(first.pr_ids) & set(second.pr_ids)
 
 
 def test_established_accounts_with_similar_text_are_not_swept_into_a_campaign(contract):

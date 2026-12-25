@@ -117,6 +117,18 @@ def _visible_noise(w):
         pr.body = f"{_noise(w, 60)}\n{pr.body}"
 
 
+def _reworded_link(w):
+    """Another message, reworded 12 times, but every copy leads to the same site."""
+    texts = [("Join our Discord", "Added a badge so users can chat with us."), ("Community chat link", "Puts an invite in the README."),
+             ("README: where to get help", "People can now find the room for questions."), ("Add invite badge", "Opens our server."),
+             ("Connect with other users", "Links the group where everybody hangs out."), ("docs: community section", "Points readers to live talk."),
+             ("Support channel", "Adds the address of our helpers."), ("Let users talk to each other", "Places an invitation near the top."),
+             ("Chat badge", "Small image for the community."), ("Improve visibility", "Makes the group easier to discover."),
+             ("Add social link", "Mentions our online home."), ("Invite readers", "One line that asks people to join.")]
+    w.spam = w.send("chat", len(texts), lambda i: (texts[i][0], f"{texts[i][1]} https://chat.example.test/{i}"), w.projects)
+    w.net.prs = [pr for pr in w.net.prs if pr not in w.spam]
+
+
 def _different_text(w):
     """Four new accounts, ten projects each, and no two PRs share a word."""
     w.spam = []
@@ -138,10 +150,11 @@ SPAM_ROWS = {
     "random hidden text in every copy": _hidden_text,
     "look-alike letters and invisible characters": _lookalike_letters,
     "60 random visible words in every copy": _visible_noise,
+    "every PR reworded, all with the same link": _reworded_link,
     "spread over 10 days": _over_10_days,
     "only old, bought accounts": _bought_accounts,
     "only 4 projects": _few_projects,
-    "every PR reworded": _reworded,
+    "every PR reworded, no link": _reworded,
 }
 
 
@@ -168,6 +181,23 @@ def _many_repo_workshop(w):
     w.send("student", 25, lambda i: ("Add my name to the contributors list", "My first pull request, from the workshop."), w.projects)
 
 
+def _small_tasks(w):
+    """Beginner tasks that sound alike: ten people each on links, tests and type hints."""
+    parts = ("parser", "router", "cache", "scheduler", "logger")
+    kinds = (lambda p: (f"Fix broken link in the {p} guide", f"The link in the {p} guide gave a 404."),
+             lambda p: (f"Add tests for the {p}", f"The {p} had no tests for empty input."),
+             lambda p: (f"Add type hints to {p}.py", f"First contribution. mypy now passes for {p}.py."))
+    w.send("task", 30, lambda i: kinds[i % 3](parts[i // 3 % 5]), w.projects, hours=6)
+
+
+def _tool_footer(w):
+    """Different work by 25 beginners who use the same tool. Established people use it too, so its footer says nothing."""
+    footer = "Generated with a popular coding tool https://tool.example.test"
+    for pr in w.net.prs[::3]:
+        pr.body += f"\n\n{footer}"
+    w.send("tool", 25, lambda i: (_noise(w, 4), f"{_noise(w, 12)}\n\n{footer}"), w.projects, hours=5)
+
+
 def _default_titles(w):
     w.send("web", 25, lambda i: ("Update README.md", ""), w.projects)
 
@@ -178,6 +208,8 @@ HONEST_ROWS = {
     "30 newcomers fix small typos": _small_fixes,
     "workshop: 25 beginners, one project": _one_repo_workshop,
     "25 beginners keep GitHub's default title, 25 projects": _default_titles,
+    "30 beginners do similar small tasks": _small_tasks,
+    "25 beginners use the same coding tool": _tool_footer,
     "workshop: 25 beginners, same text, 25 projects": _many_repo_workshop,
 }
 

@@ -1,11 +1,11 @@
 {
   "format": "trustnet-advisory/1",
   "issuer": "proj-01",
-  "issued_at": "2026-10-31T23:38:36.834944+00:00",
-  "policy_hash": "4a6d377bcefb",
+  "issued_at": "2026-12-25T14:03:07.813495+00:00",
+  "policy_hash": "1f67ae511ef4",
   "campaigns": [
     {
-      "id": "campaign-a12518d09843",
+      "id": "campaign-cc2156b9b11d",
       "kind": "text",
       "authors": [
         "bot-00",
@@ -34,7 +34,6 @@
         "pr-152",
         "pr-153",
         "pr-154",
-        "pr-155",
         "pr-156",
         "pr-157",
         "pr-158",
@@ -64,7 +63,6 @@
         "pr-182",
         "pr-183",
         "pr-184",
-        "pr-185",
         "pr-186",
         "pr-187",
         "pr-188"
@@ -98,11 +96,12 @@
       ],
       "score": 1.0,
       "evidence": [
-        "38 PRs, 25 projects, 1h57m window, 100% accounts under 14 days",
-        "Connected by keyword similarity >= 0.85 or model similarity >= 0.8; embedding_used=true",
-        "policy_hash=4a6d377bcefb"
+        "36 PRs, 25 projects, 1h57m window, 100% accounts under 14 days",
+        "Connected by keyword similarity >= 0.85; embedding_used=true",
+        "policy_hash=1f67ae511ef4"
       ],
       "embedding_used": true
     }
-  ]
+  ],
+  "signature": "dff62c47501891845acf377bf540e18c930c49da1e291df564f6d6f1fc09eb0eb9acc42d735764b2d030fc0016bc8967738b2ece96a41364421bb04e70881809"
 }

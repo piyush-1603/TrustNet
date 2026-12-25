@@ -21,21 +21,21 @@ def fake_model(spam_texts):
     return post
 
 
-def test_keyword_matching_cannot_link_the_reworded_campaign(monkeypatch):
+def test_the_shared_link_gives_reworded_spam_away_without_any_model(monkeypatch):
     monkeypatch.setattr('trustnet.similarity.requests.post', Mock(side_effect=requests.ConnectionError()))
     result = ablation.run()
-    assert result['model_off'] == {'flagged': False, 'pr_ids': [], 'embedding_used': False}
-    assert result['model_available'] is False and result['model_on'] is None  # no model result is invented
+    assert result['same_link'] == {'flagged_without_model': 12, 'honest_flagged': 0}
+    assert result['words_only']['flagged_without_model'] == 0
+    assert result['model_available'] is False and result['words_only']['similar_with_model'] is None  # nothing is invented
 
 
-def test_a_model_that_sees_the_shared_meaning_finds_all_twelve_and_no_ordinary_pr(monkeypatch):
-    net = ablation.build_network()
+def test_similar_meaning_is_reported_but_never_flagged(monkeypatch):
+    net = ablation.build_network(same_link=False)
     spam_texts = {pr_text(pr) for pr in net.prs if pr.id.startswith('spam-')}
     monkeypatch.setattr('trustnet.similarity.requests.post', fake_model(spam_texts))
-    result = ablation.run()
-    assert result['model_off']['flagged'] is False
-    assert result['model_on']['flagged'] and result['model_on']['embedding_used']
-    assert len(result['spam_ids_found_with_model']) == 12 and result['honest_flagged_with_model'] == []
+    words = ablation.run()['words_only']
+    assert words['similar_with_model'] == 12 and words['honest_similar_with_model'] == 0
+    assert words['flagged_with_model'] == 0
 
 
 def test_the_background_prs_come_from_old_accounts_and_the_spam_from_new_ones():
@@ -55,8 +55,7 @@ def ollama_has_the_model():
 
 
 @pytest.mark.skipif(not ollama_has_the_model(), reason='needs Ollama running with nomic-embed-text')
-def test_with_the_real_model_the_campaign_is_found_and_ordinary_prs_are_not():
+def test_the_real_model_reports_most_of_the_reworded_spam_and_flags_nobody():
     result = ablation.run()
-    assert result['model_off']['flagged'] is False
-    assert result['model_available'] and result['model_on']['flagged']
-    assert len(result['spam_ids_found_with_model']) >= 8 and result['honest_flagged_with_model'] == []
+    assert result['model_available'] and result['words_only']['flagged_with_model'] == 0
+    assert result['words_only']['similar_with_model'] >= 8 and result['words_only']['honest_similar_with_model'] == 0

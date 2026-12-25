@@ -274,22 +274,22 @@ def cmd_lab(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------------------
 
 def cmd_ablation(args: argparse.Namespace) -> None:
-    """Show what the model adds: the same reworded campaign with the model off and on."""
+    """Show what catches a reworded campaign: the link it carries, or the model."""
     result = _ablation_mod.run()
     if args.json:
         print(json.dumps(result, indent=2))
         return
-    off, on = result["model_off"], result["model_on"]
-    print(f"\n  One spam message in {result['spam_prs']} different wordings, {result['spam_prs']} new accounts, "
-          f"{result['spam_prs']} projects, 2 hours, hidden among {result['honest_prs']} ordinary PRs.\n")
-    print(f"    Model OFF (keyword matching only): {'FLAGGED' if off['flagged'] else 'not flagged'}"
-          f"  ({len(off['pr_ids'])} PRs linked)")
-    if on is None:
-        print("    Model ON  (nomic-embed-text)     : unavailable. Start Ollama (ollama serve) and pull nomic-embed-text.")
+    total, link, words = result["spam_prs"], result["same_link"], result["words_only"]
+    print(f"\n  One spam message in {total} different wordings, {total} new accounts, {total} projects, 2 hours, "
+          f"hidden among {result['honest_prs']} ordinary PRs.\n")
+    print(f"    Every copy carries the same link, no model   : {link['flagged_without_model']} of {total} flagged, "
+          f"{link['honest_flagged']} ordinary PRs wrongly flagged")
+    print(f"    Only the words are left, no model            : {words['flagged_without_model']} of {total} flagged")
+    if result["model_available"]:
+        print(f"    Only the words are left, nomic-embed-text    : {words['similar_with_model']} of {total} reported as similar "
+              f"(never flagged for that alone), with {words['honest_similar_with_model']} ordinary PRs")
     else:
-        print(f"    Model ON  (nomic-embed-text)     : {'FLAGGED' if on['flagged'] else 'not flagged'}"
-              f"  ({len(result['spam_ids_found_with_model'])} of {result['spam_prs']} spam PRs found, "
-              f"{len(result['honest_flagged_with_model'])} ordinary PRs wrongly flagged)")
+        print("    Only the words are left, nomic-embed-text    : unavailable. Start Ollama (ollama serve) and pull nomic-embed-text.")
     print()
 
 
@@ -443,7 +443,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fan.add_argument("--json", action="store_true")
 
     # ---- ablation ----
-    p_abl = sub.add_parser("ablation", help="Show what the model adds: same campaign, model off vs on")
+    p_abl = sub.add_parser("ablation", help="Show what catches a reworded campaign: its link, or the model")
     p_abl.add_argument("--json", action="store_true")
 
     # ---- benchmark ----

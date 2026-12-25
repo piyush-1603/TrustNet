@@ -2,6 +2,7 @@
 
     python scripts/measure_real.py fetch   DIR     # about 15 minutes: GitHub allows 10 anonymous searches a minute
     python scripts/measure_real.py measure DIR     # prints totals only, never a name
+    python scripts/measure_real.py model   DIR     # the same with the embedding model, at several thresholds (needs Ollama)
 
 Reads the pull requests that 50 well-known projects received in the first week of October 2026 (Hacktoberfest).
 Nobody has labelled them, so this measures how much gets flagged, not how much spam is found. DIR holds public
@@ -13,14 +14,18 @@ import sys
 import time
 from bisect import bisect_left
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
+from itertools import repeat
 from pathlib import Path
+from random import Random
 
+import numpy as np
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from trustnet import campaigns  # noqa: E402
+from trustnet import campaigns, similarity  # noqa: E402
 from trustnet.github import INSIDERS  # noqa: E402
 from trustnet.models import PR, Account, Network, parse_time  # noqa: E402
 
@@ -111,12 +116,8 @@ def measure(folder):
     empty = sum(not campaigns.pr_text(pr) for pr in net.prs)
     found = campaigns.detect(net, use_embeddings=False)
     flagged = {pr_id for c in found if c.flagged for pr_id in c.pr_ids}
-    # Worst case: how much rests on the account-age rule? Pretend every account was made a day before its first PR here.
-    first = {}
-    for pr in net.prs:
-        first[pr.author] = min(first.get(pr.author, parse_time(pr.created_at)), parse_time(pr.created_at))
-    all_new = Network({}, {a: Account(a, when - timedelta(days=1)) for a, when in first.items()}, net.prs)
-    worst = [c for c in campaigns.detect(all_new, use_embeddings=False) if c.flagged]
+    # Worst case: how much rests on the account-age rule?
+    worst = [c for c in campaigns.detect(_worst_case(net.prs), use_embeddings=False) if c.flagged]
     # Zero flags could also mean that nothing can be flagged, so plant a small campaign in the real traffic.
     projects, when = sorted({pr.project for pr in net.prs}), START + timedelta(days=2, hours=10)
     planted = [PR(f"planted-{i}", project, f"planted-{i}", when + timedelta(minutes=9 * i), "Improve documentation quality",
@@ -132,12 +133,82 @@ def measure(folder):
     print(f"  with only a default title  {empty}")
     print(f"flagged                      {len(flagged)} PRs in {sum(c.flagged for c in found)} campaigns "
           f"({len(flagged & young)} of {len(young)} by new accounts)")
-    print(f"if every account was new     {len({pr_id for c in worst for pr_id in c.pr_ids})} PRs in {len(worst)} campaigns "
-          f"({sum(c.kind == 'text' for c in worst)} similar text, {sum(c.kind == 'behavior' for c in worst)} one account in many projects)")
+    draws = [(share, seed) for share in (0.1, 0.3, 0.5) for seed in range(5)]
+    if len(net.prs) < 500:
+        counts_new = [_pretend_new(net, *draw) for draw in draws]
+    else:
+        with ProcessPoolExecutor(5) as pool:
+            counts_new = list(pool.map(_pretend_new, repeat(net), *zip(*draws)))
+    for i, share in enumerate((0.1, 0.3, 0.5)):
+        print(f"if {share:.0%} of people were new    {counts_new[5 * i:5 * i + 5]} PRs flagged in 5 random draws")
+    print(f"if every account was new     {len({pr_id for c in worst for pr_id in c.pr_ids})} PRs in {len(worst)} campaigns")
+    for c in worst:
+        print(f"  {len(c.pr_ids)} PRs: {c.evidence[-2].split(';')[0]}")
     print(f"planted check                {len(caught & {pr.id for pr in planted})} of {len(planted)} planted spam PRs found, "
           f"{len(caught - flagged - {pr.id for pr in planted})} real PRs flagged with them")
     print(f"people in 5+ projects        {sum(n for size, n in busy.items() if size >= 5)} of {len(net.accounts)} over the whole week")
     return net, found, worst
+
+
+def _worst_case(prs):
+    """The same PRs, pretending that every account was made a day before its first PR here."""
+    first = {}
+    for pr in prs:
+        when = parse_time(pr.created_at)
+        first[pr.author] = min(first.get(pr.author, when), when)
+    return Network({}, {author: Account(author, when - timedelta(days=1)) for author, when in first.items()}, prs)
+
+
+def _vectors(folder, texts):
+    """Vectors for these texts, kept in DIR so that a second run does not need the model again."""
+    path = folder / "vectors.npz"
+    if path.exists():
+        stored = np.load(path)
+        similarity._known.update(zip(stored["texts"].tolist(), stored["vectors"]))
+    if similarity._embedding_matrix(texts) is None:
+        raise SystemExit("the model did not answer; start Ollama and pull nomic-embed-text")
+    known = list(similarity._known)
+    np.savez(path, texts=np.array(known), vectors=np.array([similarity._known[text] for text in known]))
+
+
+def model(folder, thresholds=(0.66, 0.68, 0.70, 0.72, 0.74, 0.76, 0.78, 0.80)):
+    """Choose the model threshold on the first half of the week, then check it on the second half.
+
+    The model only reports "similar in meaning"; it flags nobody. Real new accounts are too few to measure with, so every
+    account counts as new. The planted spam is the 12 rewordings from ablation.py, which share no link or sentence.
+    """
+    from trustnet.ablation import SPAM
+
+    net, _ = load(folder)
+    settings, digest = campaigns.campaign_policy()
+    _vectors(folder, sorted({campaigns.pr_text(pr) for pr in net.prs} | {f"{title}\n{body}" for title, body in SPAM}))
+    campaigns._payload_groups = lambda *_: []  # measure the model alone
+    middle = START + timedelta(days=HALF_DAYS / 4)
+    halves = [[pr for pr in net.prs if (parse_time(pr.created_at) < middle) == early] for early in (True, False)]
+
+    def reported(prs):
+        return {pr_id for c in campaigns.detect(_worst_case(prs)) if c.kind == "text" and not c.flagged for pr_id in c.pr_ids}
+    print("threshold | first half: real PRs reported, reworded spam reported | second half: the same")
+    for threshold in thresholds:
+        campaigns.campaign_policy = lambda t=threshold: ({**settings, "embedding_threshold": t}, digest)
+        cells = []
+        for prs, day in zip(halves, (1, 5)):
+            when, projects = START + timedelta(days=day, hours=10), sorted({pr.project for pr in prs})
+            planted = [PR(f"planted-{i}", projects[i], f"planted-{i}", when + timedelta(minutes=9 * i), title, body, "")
+                       for i, (title, body) in enumerate(SPAM)]
+            mixed = reported(prs + planted)
+            cells.append(f"{len(reported(prs))} of {len(prs)}, {sum(pr.id in mixed for pr in planted)} of {len(planted)}")
+        print(f"{threshold:.2f}      | {cells[0]:28} | {cells[1]}", flush=True)
+
+
+def _pretend_new(net, share, seed):
+    """How many PRs are flagged if a random `share` of these people had made their account the day before."""
+    rng, first = Random(seed), {}
+    for pr in net.prs:
+        first[pr.author] = min(first.get(pr.author, parse_time(pr.created_at)), parse_time(pr.created_at))
+    accounts = {name: Account(name, first[name] - timedelta(days=1)) if rng.random() < share else account
+                for name, account in sorted(net.accounts.items())}
+    return len({i for c in campaigns.detect(Network({}, accounts, net.prs), use_embeddings=False) if c.flagged for i in c.pr_ids})
 
 
 def _projects_per_person(net):
@@ -148,6 +219,6 @@ def _projects_per_person(net):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] not in ("fetch", "measure"):
+    if len(sys.argv) != 3 or sys.argv[1] not in ("fetch", "measure", "model"):
         raise SystemExit(__doc__)
-    {"fetch": fetch, "measure": measure}[sys.argv[1]](Path(sys.argv[2]))
+    {"fetch": fetch, "measure": measure, "model": model}[sys.argv[1]](Path(sys.argv[2]))

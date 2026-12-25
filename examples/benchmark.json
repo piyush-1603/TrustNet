@@ -1,0 +1,188 @@
+{
+  "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "embeddings_requested": true,
+  "rows": [
+    {
+      "scenario": "burst: 38 near-identical PRs in 2 hours",
+      "attack": true,
+      "spam": 190,
+      "found": 180,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "burst plus one copy from the day before",
+      "attack": true,
+      "spam": 195,
+      "found": 180,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "spread over 10 hours",
+      "attack": true,
+      "spam": 190,
+      "found": 180,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "spread over 2 days",
+      "attack": true,
+      "spam": 190,
+      "found": 126,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "15 aged accounts mixed in",
+      "attack": true,
+      "spam": 190,
+      "found": 163,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "different text every time, 10 projects per account",
+      "attack": true,
+      "spam": 200,
+      "found": 200,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "random hidden text in every copy",
+      "attack": true,
+      "spam": 190,
+      "found": 180,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "look-alike letters and invisible characters",
+      "attack": true,
+      "spam": 190,
+      "found": 180,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "60 random visible words in every copy",
+      "attack": true,
+      "spam": 190,
+      "found": 190,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "every PR reworded, all with the same link",
+      "attack": true,
+      "spam": 60,
+      "found": 60,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "spread over 10 days",
+      "attack": true,
+      "spam": 190,
+      "found": 12,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "only old, bought accounts",
+      "attack": true,
+      "spam": 190,
+      "found": 0,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "only 4 projects",
+      "attack": true,
+      "spam": 190,
+      "found": 0,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "every PR reworded, no link",
+      "attack": true,
+      "spam": 60,
+      "found": 0,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "ordinary traffic with 15 newcomers",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 895,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "one maintainer bumps 25 projects",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1020,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "30 newcomers fix small typos",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1045,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "workshop: 25 beginners, one project",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1020,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "25 beginners keep GitHub's default title, 25 projects",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1020,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "30 beginners do similar small tasks",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1045,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "25 beginners use the same coding tool",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1020,
+      "wrongly_flagged": 0
+    },
+    {
+      "scenario": "workshop: 25 beginners, same text, 25 projects",
+      "attack": false,
+      "spam": 0,
+      "found": 0,
+      "honest": 1020,
+      "wrongly_flagged": 125
+    }
+  ]
+}
