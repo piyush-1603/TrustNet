@@ -15,6 +15,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from .loaders import parse_json
 from .models import handle_key, parse_time
 
 FORMAT = "trustnet-advisory/1"
@@ -57,7 +58,7 @@ def problem(advisory, public_hex, now, max_age_days):
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(public_hex)).verify(
             bytes.fromhex(advisory["signature"]), _signed_bytes(advisory))
-    except (InvalidSignature, TypeError, ValueError):
+    except (InvalidSignature, TypeError, ValueError, RecursionError):
         return "signature does not match the issuer's key"
     if now - parse_time(advisory["issued_at"]) > timedelta(days=max_age_days):
         return f"older than {max_age_days} days"
@@ -88,7 +89,7 @@ def load_advisory(path):
     """
     path = Path(path)
     try:
-        data = json.loads(path.read_text())
+        data = parse_json(path.read_text())
     except (OSError, ValueError) as exc:
         raise ValueError(f"{path.name}: cannot read advisory: {exc}") from exc
     return parse_advisory(data, path.name)

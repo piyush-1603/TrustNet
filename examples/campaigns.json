@@ -1,8 +1,8 @@
 [
   {
-    "id": "campaign-a12518d09843",
+    "id": "campaign-cc2156b9b11d",
     "kind": "text",
-    "pr_count": 38,
+    "pr_count": 36,
     "projects": [
       "proj-01",
       "proj-02",
@@ -55,9 +55,9 @@
     "score": 1.0,
     "flagged": true,
     "evidence": [
-      "38 PRs, 25 projects, 1h57m window, 100% accounts under 14 days",
-      "Connected by keyword similarity >= 0.85 or model similarity >= 0.8; embedding_used=true",
-      "policy_hash=4a6d377bcefb"
+      "36 PRs, 25 projects, 1h57m window, 100% accounts under 14 days",
+      "Connected by keyword similarity >= 0.85; embedding_used=true",
+      "policy_hash=1f67ae511ef4"
     ],
     "embedding_used": true
   }

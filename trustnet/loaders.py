@@ -19,7 +19,8 @@ POLICY_PATH = next((p for p in (_HERE / "policy.json", _HERE.parent / "policy.js
 _RULES = {
     "trust": {"decay": (0, 1, False), "max_hops": (1, 10, True), "min_trust": (0, 1, False),
               "vouch_weight": (0, 1, False), "top_k": (1, 100, True), "no_evidence_factor": (0, 1, False),
-              "flagged_endorser_factor": (0, 1, False)},
+              "flagged_endorser_factor": (0, 1, False), "vouch_fresh_days": (1, 10**5, False),
+              "stale_vouch_factor": (0, 1, False)},
     "decision": {"hold_threshold": (0, 1, False), "accept_threshold": (0, 1, False)},
     "campaigns": {"similarity_threshold": (0, 1, False), "embedding_threshold": (0, 1, False), "min_prs": (1, 10**6, True),
                   "min_projects": (1, 10**6, True), "fanout_min_projects": (1, 10**6, True), "window_hours": (0, 10**4, False),
@@ -35,16 +36,27 @@ _MIN_EXCLUSIVE = {"decay", "vouch_weight"}
 
 def _number(value):
     # json.loads accepts NaN and Infinity, and every comparison with NaN is false: reject them here.
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # A whole number can be too big for isfinite, but then every range check rejects it.
+    return not isinstance(value, bool) and (isinstance(value, int) or isinstance(value, float) and math.isfinite(value))
+
+
+def parse_json(text):
+    """json.loads for files other people wrote: anything unreadable is a ValueError."""
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
 
 
 def load_policy(path=None):
     """Return (policy dict, 12-hex hash of its canonical JSON). The hash goes in every output."""
     path = Path(path) if path else POLICY_PATH
     try:
-        policy = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
+        policy = parse_json(path.read_text())
+    except (OSError, ValueError) as exc:
         raise ValueError(f"{path}: cannot read policy: {exc}") from exc
+    if not isinstance(policy, dict):
+        raise ValueError(f"{path}: must be an object")
     for section, keys in _RULES.items():
         block = policy.get(section)
         if not isinstance(block, dict):
@@ -62,7 +74,7 @@ def load_policy(path=None):
 
 def _read(path):
     try:
-        return json.loads(path.read_text())
+        return parse_json(path.read_text())
     except (OSError, ValueError) as exc:  # ValueError: bad JSON or not UTF-8
         raise ValueError(f"{path.name}: cannot read: {exc}") from exc
 
@@ -142,7 +154,8 @@ def parse_project(data, source):
         denounces.append(Denounce(handle=_handle(row, "handle", where), reason_code=_text(row, "reason_code", where),
                                   evidence_url=_optional(row, "evidence_url", where),
                                   date=_time(row, "date", where), expires=_time(row, "expires", where)))
-    return Project(id=pid, name=data.get("name") or pid, trusts=trusts, vouches=vouches, denounces=denounces,
+    name = _text(data, "name", source) if data.get("name") else pid
+    return Project(id=pid, name=name, trusts=trusts, vouches=vouches, denounces=denounces,
                    public_key=_optional(data, "public_key", source))
 
 

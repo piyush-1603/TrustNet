@@ -5,12 +5,12 @@ public vouch/denounce lists. Thresholds come from policy.json; see docs/PLAN.md.
 """
 
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 from .advisory import lists, problem
 from .loaders import load_policy
-from .models import Decision, Denounce, Vouch, handle_key, parse_time
+from .models import Decision, Denounce, Vouch, handle_key, is_link, parse_time
 
 
 @lru_cache(maxsize=1)
@@ -22,69 +22,84 @@ def _cfg(policy):
     return policy if policy is not None else _default_policy()
 
 
-def project_trust(net, viewer, target, policy=None):
-    """Return (trust, path): how much `viewer` trusts project `target`, and the path used.
+def trust_map(net, viewer, policy=None):
+    """{project: (trust, path)} for every project `viewer` trusts at all, itself included.
 
     trust = product of edge weights * decay^(hops-1) along the single best path.
-    At most max_hops hops; a result below min_trust counts as no trust: (0.0, []).
-    The best path wins; paths are never added together, so fake nodes add nothing.
+    At most max_hops hops; a result below min_trust counts as no trust. The best path wins, and paths
+    to one project are never added together. We go one hop at a time and keep only the best way to each
+    project, so the work grows with the number of links, not with the number of paths.
     """
     cfg = _cfg(policy)["trust"]
-    if viewer == target:
-        return 1.0, [viewer]
-    best = None  # (key, value, path); the smaller key wins
-
-    def walk(path, product):
-        nonlocal best
-        project = net.projects.get(path[-1])
-        if project is None or len(path) - 1 >= cfg["max_hops"]:
-            return
-        for edge in project.trusts:
-            if edge.project in path:  # simple paths only, so cycles end
-                continue
-            hops = len(path)
-            new_product = product * edge.weight
-            value = new_product * cfg["decay"] ** (hops - 1)
-            if value <= 0 or value < cfg["min_trust"]:
-                continue  # more hops can only lower it
-            new_path = path + [edge.project]
-            if edge.project == target:
+    best = {viewer: ((-1.0, 0, [viewer]), 1.0, [viewer])}  # project -> (key, value, path); the smaller key wins
+    layer = {viewer: (1.0, [viewer])}  # reached with exactly this many hops: project -> (product, path)
+    for hops in range(1, cfg["max_hops"] + 1):
+        following = {}
+        for pid, (product, path) in layer.items():
+            for edge in net.projects[pid].trusts if pid in net.projects else ():
+                if edge.project in path:  # a loop can only lower the value
+                    continue
+                new_product, new_path = product * edge.weight, path + [edge.project]
+                value = new_product * cfg["decay"] ** (hops - 1)
+                if value <= 0 or value < cfg["min_trust"]:
+                    continue  # more hops can only lower it
                 key = (-round(value, 12), hops, new_path)  # best value, then fewer hops, then name order
-                if best is None or key < best[0]:
-                    best = (key, value, new_path)
-            else:
-                walk(new_path, new_product)
-
-    walk([viewer], 1.0)
-    return (best[1], best[2]) if best else (0.0, [])
-
-
-def _combine(contributions, top_k):
-    """1 - prod(1 - c) over the strongest `top_k` contributions (each is (c, project, path))."""
-    ranked = sorted(contributions, key=lambda item: (-item[0], item[1]))
-    value = 1.0
-    for c, _, _ in ranked[:top_k]:
-        value *= 1 - c
-    return 1 - value, ranked[:top_k], ranked[top_k:]
+                if edge.project not in best or key < best[edge.project][0]:
+                    best[edge.project] = (key, value, new_path)
+                known = following.get(edge.project)
+                if known is None or (-round(new_product, 12), new_path) < (-round(known[0], 12), known[1]):
+                    following[edge.project] = (new_product, new_path)
+        layer = following
+    return {pid: (value, path) for pid, (_, value, path) in best.items()}
 
 
-def _next_steps(net, viewer, handle, belief, vouchers, cfg):
+def project_trust(net, viewer, target, policy=None):
+    """Return (trust, path): how much `viewer` trusts project `target`, and the path used, or (0.0, [])."""
+    return trust_map(net, viewer, policy).get(target, (0.0, []))
+
+
+def _combine(contributions, gates, top_k):
+    """Combine (strength, project, path) records into one value. Returns (value, used, not counted, capped gates).
+
+    A record reaches the viewer through the first project on its path, its gate. Everything that arrives through
+    one gate counts for at most what the gate's own word would (`gates`), so a project cannot get louder by
+    inventing more projects behind it. At most `top_k` records per gate and `top_k` gates are used:
+    value = 1 - prod(1 - gate value).
+    """
+    groups = {}
+    for item in sorted(contributions, key=lambda item: (-item[0], item[1])):
+        groups.setdefault(item[2][1] if len(item[2]) > 1 else item[2][0], []).append(item)
+    values, capped = {}, []
+    for gate, items in groups.items():
+        value = 1 - math.prod(1 - strength for strength, _, _ in items[:top_k])
+        values[gate] = min(value, gates[gate])
+        if len(items) > 1 and value > gates[gate] + 1e-9:
+            capped.append(gate)
+    ranked = sorted(groups, key=lambda gate: (-values[gate], gate))
+    used = [item for gate in ranked[:top_k] for item in groups[gate][:top_k]]
+    extra = [item for item in contributions if item not in used]
+    return (1 - math.prod(1 - values[gate] for gate in ranked[:top_k]),
+            sorted(used, key=lambda item: (-item[0], item[1])), extra, [g for g in capped if g in ranked[:top_k]])
+
+
+def _next_steps(viewer, belief, vouches, trusted, gates, unsuitable, cfg):
     """What would lift a PROVISIONAL author to ACCEPT: one more vouch from a project the viewer trusts enough.
 
     A vouch of strength c raises belief to 1 - (1 - b)(1 - c); solving for the accept threshold gives the
-    trust the voucher needs: t = c / vouch_weight.
+    trust the voucher needs: t = c / vouch_weight. Each project we name is checked with the real formula, and
+    projects that denounced the author or whose word is discounted (`unsuitable`) are not named.
     """
     trust_cfg, accept = cfg["trust"], cfg["decision"]["accept_threshold"]
     needed = (1 - (1 - accept) / (1 - belief)) / trust_cfg["vouch_weight"]
     if needed > 1:
         return ["one vouch is not enough: this author needs vouches from several trusted projects"]
     needed = max(math.ceil(needed * 100) / 100, trust_cfg["min_trust"])
+    vouchers = {pid for _, pid, _ in vouches}
     options = []
-    for pid in sorted(net.projects):
-        if pid in vouchers:
+    for pid, (trust, path) in trusted.items():
+        if pid in vouchers or trust < needed or pid in unsuitable:
             continue
-        trust, _ = project_trust(net, viewer, pid, cfg)
-        if trust >= needed:
+        if _combine(vouches + [(trust_cfg["vouch_weight"] * trust, pid, path)], gates, trust_cfg["top_k"])[0] >= accept:
             options.append((-trust, pid))
     if not options:
         return [f"to reach ACCEPT: one vouch from a project trusted at {needed:.2f} or more; "
@@ -94,23 +109,38 @@ def _next_steps(net, viewer, handle, belief, vouchers, cfg):
             f"for example {ranked}"]
 
 
+def _latest_word(vouched, denounced):
+    """One project speaks once. If it both vouched for and denounced a person, only its newer statement counts.
+
+    Without two dates to compare, or on the same date, the denounce counts: that is the cautious reading.
+    """
+    if vouched and denounced:
+        if all(record.date for record in vouched + denounced):
+            if max(parse_time(v.date) for v in vouched) > max(parse_time(d.date) for d in denounced):
+                return vouched, []
+        return [], denounced
+    return vouched, denounced
+
+
 def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None, policy=None, pr_id=None,
                     advisories=(), flagged_handles=frozenset(), behavior_handles=frozenset()):
     """Decide what `viewer` should do with `handle`.
 
-    belief b    = 1 - prod(1 - vouch_weight * T)      over the strongest top_k trusted vouchers
+    belief b    = 1 - prod(1 - vouch_weight * T)      over the strongest trusted vouchers (see _combine)
     disbelief d = 1 - prod(1 - vouch_weight * T * e)  over trusted, unexpired denouncers
                   (e = 1 with an evidence link, no_evidence_factor without)
-    HOLD if d >= hold_threshold and d > b, else ACCEPT if b >= accept_threshold, else PROVISIONAL.
+    HOLD if the viewer itself denounced the author, or if d >= hold_threshold and d > b,
+    else ACCEPT if b >= accept_threshold, else PROVISIONAL.
     T = project_trust(viewer, source); records from sources below min_trust are ignored, so an author
     that no trusted project has spoken about is unknown (PROVISIONAL), never HOLD. Records dated after
-    `now` do not count yet. The viewer's own denounce needs no evidence link.
+    `now` do not count yet. The viewer's own denounce needs no evidence link. Another project's vouch that
+    is older than vouch_fresh_days counts less (stale_vouch_factor): accounts change hands.
     An advisory naming the author counts as a denounce with evidence from its issuer, if its signature
     matches the issuer's published key and it is recent enough.
     A member of a flagged campaign is HOLD, unless trusted projects vouch for them strongly enough to ACCEPT:
     then PROVISIONAL, because an attacker can copy an honest person's PR to frame them. A behavior flag
     (behavior_handles: one new account across many projects, whatever the text) is weaker and such a vouch
-    clears it. A project that vouched for a flagged campaign account has its other vouches discounted by
+    clears it. Another project that vouched for a flagged campaign account has its other vouches discounted by
     flagged_endorser_factor (flagged_handles: every account flagged anywhere).
     """
     cfg = _cfg(policy)
@@ -119,14 +149,16 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
     if viewer not in net.projects:
         raise ValueError(f"unknown project '{viewer}'")
     key = handle_key(handle)
-    ignored, vouches, denounces, notes = [], [], [], []
+    ignored, vouches, denounces, notes, own_denounce = [], [], [], [], False
+    trusted = trust_map(net, viewer, cfg)
+    gates = {pid: trust_cfg["vouch_weight"] * trust for pid, (trust, _) in trusted.items()}
 
     # An advisory counts only if this viewer trusts its issuer and the issuer really signed it.
     advised = {}  # issuer -> (strength, trust, path, campaign id), for advisories that name this author
     flagged_accounts = {handle_key(name) for name in [*flagged_handles, *campaign_handles]}
     for advisory in advisories:
         issuer, hits = advisory["issuer"], [c["id"] for c in advisory["campaigns"] if lists(c, handle)]
-        trust, path = project_trust(net, viewer, issuer, cfg)
+        trust, path = trusted.get(issuer, (0.0, []))
         reason = ("source not trusted" if trust < trust_cfg["min_trust"] else
                   problem(advisory, net.projects[issuer].public_key, now, cfg["advisory"]["max_age_days"])
                   if issuer in net.projects else "issuer is not in this network")
@@ -139,6 +171,14 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
             flagged_accounts |= {handle_key(name) for c in advisory["campaigns"] for name in c["authors"]}
         if hits:
             advised[issuer] = (strength, trust, path, hits[0])
+    # The viewer's own vouches are never discounted: framing one person it knows must not cost it the others.
+    discounted = {pid for pid, project in net.projects.items() if pid != viewer and flagged_accounts
+                  and any(handle_key(v.handle) in flagged_accounts for v in project.vouches)}
+    if key in flagged_accounts:
+        discounted = set()
+    # The discount covers everything that arrives through such a project, or it could dodge it with invented ones.
+    vouch_gates = {pid: weight * (trust_cfg["flagged_endorser_factor"] if pid in discounted else 1)
+                   for pid, weight in gates.items()}
     for pid in sorted(net.projects):
         project = net.projects[pid]
         records = [r for r in project.vouches + project.denounces if handle_key(r.handle) == key]
@@ -149,23 +189,31 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
             ignored.append(f"ignored: record from {pid} is dated after this evaluation")
         if not vouched and not denounced:
             continue
-        trust, path = project_trust(net, viewer, pid, cfg)
+        trust, path = trusted.get(pid, (0.0, []))
         if trust < trust_cfg["min_trust"]:
             kinds = " and ".join(kind for kind, present in (("vouch", vouched), ("denounce", denounced)) if present)
             ignored.append(f"ignored: source not trusted: {pid} ({kinds})")
             continue
+        active = [d for d in denounced if d.expires is None or parse_time(d.expires) > now]
+        if denounced and not active:
+            ignored.append(f"ignored: expired denounce from {pid}")
+        both = vouched and active
+        vouched, active = _latest_word(vouched, active)
+        if both:
+            ignored.append(f"ignored: {pid} both vouched and denounced; its {'vouch' if vouched else 'denounce'} counts")
         if vouched:
             strength = trust_cfg["vouch_weight"] * trust
-            if key not in flagged_accounts and any(handle_key(v.handle) in flagged_accounts for v in project.vouches):
+            fresh = now - timedelta(days=trust_cfg["vouch_fresh_days"])
+            if pid != viewer and all(v.date and parse_time(v.date) < fresh for v in vouched):
+                strength *= trust_cfg["stale_vouch_factor"]
+                ignored.append(f"faded: vouch from {pid} is more than {trust_cfg['vouch_fresh_days']} days old")
+            if pid in discounted:
                 strength *= trust_cfg["flagged_endorser_factor"]
                 ignored.append(f"discounted: {pid} also vouched for a flagged campaign account")
             vouches.append((strength, pid, path))
-        if denounced:
-            active = [d for d in denounced if d.expires is None or parse_time(d.expires) > now]
-            if not active:
-                ignored.append(f"ignored: expired denounce from {pid}")
-                continue
-            factor = 1.0 if pid == viewer or any(d.evidence_url for d in active) else trust_cfg["no_evidence_factor"]
+        if active:
+            own_denounce = own_denounce or pid == viewer
+            factor = 1.0 if pid == viewer or any(is_link(d.evidence_url) for d in active) else trust_cfg["no_evidence_factor"]
             if factor < 1.0:
                 ignored.append(f"halved: no evidence link in denounce from {pid}")
             denounces.append((trust_cfg["vouch_weight"] * trust * factor, pid, path))
@@ -178,10 +226,13 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
                      f"(trust {trust:.2f}, path {' > '.join(path)})")
 
     k = trust_cfg["top_k"]
-    belief, used_vouches, extra_vouches = _combine(vouches, k)
-    disbelief, used_denounces, extra_denounces = _combine(denounces, k)
+    belief, used_vouches, extra_vouches, capped_vouches = _combine(vouches, vouch_gates, k)
+    disbelief, used_denounces, extra_denounces, capped_denounces = _combine(denounces, gates, k)
     for _, pid, _ in extra_vouches + extra_denounces:
         ignored.append(f"not counted: {pid} is beyond the strongest {k} sources")
+    for gate, limit in [(g, vouch_gates[g]) for g in capped_vouches] + [(g, gates[g]) for g in capped_denounces]:
+        ignored.append(f"capped: everything known through {gate} counts for at most {limit:.2f}, "
+                       "the weight of its own word")
     uncertainty = max(0.0, 1 - belief - disbelief)
 
     behavior_hold = handle in behavior_handles and belief < decision_cfg["accept_threshold"]
@@ -198,7 +249,10 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
         reasons.append("member of a flagged spam campaign")
     if behavior_hold:
         reasons.append("new account opened PRs in many projects within a few hours (behavior flag, any text)")
-    if (in_text_campaign and not vouched_enough) or behavior_hold:
+    if own_denounce:
+        decision = "HOLD"
+        reasons.append(f"{viewer} itself denounced this author, and no other project can overrule that")
+    elif (in_text_campaign and not vouched_enough) or behavior_hold:
         decision = "HOLD"
     elif disbelief >= decision_cfg["hold_threshold"] and disbelief > belief:
         decision = "HOLD"
@@ -215,7 +269,7 @@ def evaluate_author(net, viewer, handle, campaign_handles=frozenset(), now=None,
         reasons.append("unknown to the projects this viewer trusts: provisional review, not a rejection"
                        if not used_vouches and not used_denounces else
                        f"belief {belief:.2f} is below {decision_cfg['accept_threshold']}: provisional review")
-    next_steps = (_next_steps(net, viewer, handle, belief, {pid for _, pid, _ in vouches}, cfg)
+    next_steps = (_next_steps(viewer, belief, vouches, trusted, vouch_gates, discounted | {pid for _, pid, _ in denounces}, cfg)
                   if decision == "PROVISIONAL" and not vouched_enough else [])
     return Decision(pr_id=pr_id, viewer=viewer, author=handle, decision=decision, belief=belief,
                     disbelief=disbelief, uncertainty=uncertainty, reasons=reasons,

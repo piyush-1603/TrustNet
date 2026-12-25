@@ -1,17 +1,21 @@
 """Connected PR clusters and deterministic campaign evidence."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 from hashlib import sha256
 from importlib import import_module
 import json
+import re
+
+import numpy as np
 
 from .models import parse_time
 from .similarity import similarity_matrices
+from .visible import links, plain, sentences, visible
 
 
 # Fallback for keys a custom policy leaves out.
-DEFAULTS = dict(similarity_threshold=0.85, embedding_threshold=0.80, min_prs=8, min_projects=5, fanout_min_projects=5,
+DEFAULTS = dict(similarity_threshold=0.85, embedding_threshold=0.76, min_prs=8, min_projects=5, fanout_min_projects=5,
                 window_hours=6, slow_window_hours=72, slow_factor=2, min_young_share=0.7, min_young_authors=5,
                 young_days=14,
                 flag_threshold=0.6, size_scale=20, projects_scale=10,
@@ -41,8 +45,15 @@ MAX_TEXT = 1500   # characters sent for comparison, so a 1,000-line change canno
 DIFF_LINES = 20   # changed lines kept from the code change
 
 
+# Titles that GitHub's own web editor fills in. Many unrelated beginners send them on the same day.
+_DEFAULT_TITLE = re.compile(r"(update|create|delete) \S+|rename \S+ to \S+|add files via upload|initial commit|"
+                            r"patch[ -]?\d+|main|master|dev|develop", re.IGNORECASE)
+
+
 def pr_text(pr):
     """Short, fixed-size text for comparing PRs: title and description first, then a thin view of the change.
+
+    Only what a reader sees counts (see visible.py). Empty if the PR has only a title that GitHub wrote.
 
     The description is what a person (or a spammer) writes to say what the PR is for. The code change
     adds only the changed file names and the first few changed lines, so its size does not matter.
@@ -50,7 +61,10 @@ def pr_text(pr):
     lines = (pr.diff_text or "").splitlines()
     files = [line[6:] for line in lines if line.startswith("+++ b/")][:10]
     changed = [line for line in lines if line[:1] in ("+", "-") and not line.startswith(("+++", "---"))]
-    parts = [pr.title, pr.body, "files: " + ", ".join(files) if files else "", *changed[:DIFF_LINES]]
+    parts = [plain(pr.title), visible(pr.body), plain("files: " + ", ".join(files)) if files else "",
+             *map(plain, changed[:DIFF_LINES])]
+    if not any(parts[1:]) and _DEFAULT_TITLE.fullmatch(parts[0].strip()):
+        return ""  # the author wrote nothing at all, so there is nothing to compare
     return "\n".join(part for part in parts if part)[:MAX_TEXT]
 
 
@@ -72,15 +86,21 @@ def _dense_prs(timed, hours, min_prs, min_projects, min_authors=1):
     `timed` is a time-sorted list of (time, pr). Sliding the window means a stray old copy, or a campaign
     that runs a little longer than the window, no longer hides the dense part.
     """
-    window, start, keep = timedelta(hours=hours), 0, set()
-    for end in range(len(timed)):
-        while timed[end][0] - timed[start][0] > window:
+    window, start, kept, keep = timedelta(hours=hours), 0, 0, []
+    projects, authors = Counter(), Counter()  # inside the current window
+    for end, (when, pr) in enumerate(timed):
+        projects[pr.project] += 1
+        authors[pr.author] += 1
+        while when - timed[start][0] > window:
+            for counter, name in ((projects, timed[start][1].project), (authors, timed[start][1].author)):
+                counter[name] -= 1
+                if not counter[name]:
+                    del counter[name]
             start += 1
-        inside = timed[start:end + 1]
-        if (len(inside) >= min_prs and len({pr.project for _, pr in inside}) >= min_projects
-                and len({pr.author for _, pr in inside}) >= min_authors):
-            keep.update(range(start, end + 1))
-    return [timed[i] for i in sorted(keep)]
+        if end - start + 1 >= min_prs and len(projects) >= min_projects and len(authors) >= min_authors:
+            keep += timed[max(start, kept):end + 1]
+            kept = end + 1
+    return keep
 
 
 def _campaign_prs(net, group, policy):
@@ -158,20 +178,9 @@ def detect_fanout(net, policy, policy_hash):
     return found
 
 
-def detect(net, use_embeddings=True):
-    """Group PRs with similar text, then keep the part of each group that behaves like a campaign.
-
-    Similar text alone never flags anything; see `_campaign_prs` for the time, spread and account-age rules.
-    """
-    from .models import Campaign
-
-    policy, policy_hash = campaign_policy()
-    prs = sorted(net.prs, key=lambda pr: str(pr.id))
-    if not prs:
-        return []
-    keyword, embedding = similarity_matrices([pr_text(pr) for pr in prs], use_embeddings)
-    embedding_used = embedding is not None
-    parents = list(range(len(prs)))
+def _keyword_groups(matrix, threshold):
+    """Connected groups: PRs that share almost all their words, directly or through others. A list of index sets."""
+    parents = list(range(len(matrix)))
 
     def root(i):
         while parents[i] != i:
@@ -179,20 +188,94 @@ def detect(net, use_embeddings=True):
             i = parents[i]
         return i
 
-    for i in range(len(prs)):
-        for j in range(i):
-            if (keyword[i, j] >= policy["similarity_threshold"]
-                    or (embedding_used and embedding[i, j] >= policy["embedding_threshold"])):
-                parents[root(i)] = root(j)
+    for i, j in zip(*np.nonzero(np.tril(matrix >= threshold, -1))):
+        parents[root(i)] = root(j)
     groups = {}
+    for i in range(len(matrix)):
+        groups.setdefault(root(i), set()).add(i)
+    return list(groups.values())
+
+
+def payload(pr):
+    """What a PR asks its reader to take: links that leave the project, and whole sentences.
+
+    A spammer can reword everything else, but every copy must carry the thing it is advertising.
+    """
+    added = "\n".join(line[1:] for line in (pr.diff_text or "").splitlines()[:200] if line[:1] == "+" and line[:3] != "+++")
+    owner = pr.project.lower().split("/")[0]
+    return ({("link", link) for link in links(f"{pr.title}\n{pr.body}\n{added}") if link.split("/")[1:2] != [owner]}
+            | {("sentence", text) for text in sentences(pr.body)})
+
+
+def _payload_groups(net, prs, policy):
+    """PRs that carry the same link or sentence, as (index set, what they share).
+
+    Things that established accounts use as well are left out: a badge, a tool's footer, a line from a template.
+    """
+    carriers = defaultdict(set)
     for i, pr in enumerate(prs):
-        groups.setdefault(root(i), []).append(pr)
+        for item in payload(pr):
+            carriers[item].add(i)
+    groups = []
+    for (kind, value), group in sorted(carriers.items()):
+        if len(group) < policy["min_prs"]:
+            continue
+        timed = sorted(((_time(prs[i].created_at), prs[i]) for i in group), key=lambda item: (item[0], str(item[1].id)))
+        if _young_share(net, timed, policy)[1] >= policy["min_young_share"]:
+            groups.append((group, f"the same link ({value})" if kind == "link" else "the same sentence"))
+    return groups
+
+
+def _model_groups(net, prs, embedding, policy):
+    """For every PR from a new account, the PRs whose meaning resembles that one PR.
+
+    Links are not chained: A can resemble B and B resemble C while A and C have little in common.
+    """
+    near = embedding >= policy["embedding_threshold"]
+    return [(set(np.nonzero(near[i])[0].tolist()), None) for i, pr in enumerate(prs)
+            if _is_young(net, pr.author, _time(pr.created_at), policy)]
+
+
+def _find(net, prs, candidates, policy, used):
+    """Campaigns among `candidates`, biggest first, as (list of (time, pr), what they share). Each PR is used once."""
+    found, tried = [], set()
+    for group, shared in sorted(candidates, key=lambda c: (-len(c[0]), min(c[0]), str(c[1]))):
+        group = frozenset(group - used)
+        if len(group) < policy["min_prs"] or group in tried:
+            continue
+        tried.add(group)
+        timed = _campaign_prs(net, [prs[i] for i in sorted(group)], policy)
+        if timed:
+            found.append((timed, shared))
+            members = {pr.id for _, pr in timed}
+            used |= {i for i in group if prs[i].id in members}
+    return found
+
+
+def detect(net, use_embeddings=True):
+    """Group PRs, then keep the part of each group that behaves like a campaign.
+
+    A group counts as evidence if its PRs share nearly all their words, or the same link or sentence. PRs that only
+    resemble each other in meaning (the embedding model) are reported but never flagged: short honest PRs, such as
+    typo fixes by different people, sound alike too. Sharing something never flags anything by itself either; see
+    `_campaign_prs` for the time, spread and account-age rules.
+    """
+    from .models import Campaign
+
+    policy, policy_hash = campaign_policy()
+    texts = {pr.id: pr_text(pr) for pr in net.prs}
+    prs = sorted((pr for pr in net.prs if texts[pr.id]), key=lambda pr: str(pr.id))
+    keyword, embedding = similarity_matrices([texts[pr.id] for pr in prs], use_embeddings)
+    embedding_used = embedding is not None
+
+    used = set()
+    same_words = f"keyword similarity >= {policy['similarity_threshold']}"
+    strong = _find(net, prs, [(group, same_words) for group in _keyword_groups(keyword, policy["similarity_threshold"])]
+                   + _payload_groups(net, prs, policy), policy, used)
+    weak = _find(net, prs, _model_groups(net, prs, embedding, policy), policy, used) if embedding_used else []
 
     found = []
-    for group in groups.values():
-        timed = _campaign_prs(net, group, policy)
-        if not timed:
-            continue
+    for timed, shared in strong + weak:
         group = [pr for _, pr in timed]
         projects = sorted({pr.project for pr in group})
         hours = (timed[-1][0] - timed[0][0]).total_seconds() / 3600
@@ -200,16 +283,15 @@ def detect(net, use_embeddings=True):
         score = (policy["size_weight"] * min(1, len(group) / policy["size_scale"])
                  + policy["projects_weight"] * min(1, len(projects) / policy["projects_scale"])
                  + policy["young_weight"] * share)
-        # Similar text alone must not sweep in established accounts: only new accounts are campaign members.
+        # Sharing text must not sweep in established accounts: only new accounts are campaign members.
         ids = sorted((pr.id for pr in group if pr.author in young_authors), key=str)
-        link_rule = f"keyword similarity >= {policy['similarity_threshold']}"
-        if embedding_used:
-            link_rule += f" or model similarity >= {policy['embedding_threshold']}"
+        link_rule = shared or (f"model similarity to one central PR >= {policy['embedding_threshold']}; "
+                               "similar meaning alone is information, not evidence, so it is never flagged")
         identifier = sha256(json.dumps(ids).encode()).hexdigest()[:12]
         minutes = round(hours * 60)
         found.append(Campaign(
             id=f"campaign-{identifier}", pr_ids=ids, projects=projects,
-            authors=sorted(young_authors), score=score, flagged=score >= policy["flag_threshold"],
+            authors=sorted(young_authors), score=score, flagged=bool(shared) and score >= policy["flag_threshold"],
             evidence=[f"{len(group)} PRs, {len(projects)} projects, {minutes // 60}h{minutes % 60:02d}m window, "
                       f"{share:.0%} accounts under {policy['young_days']} days",
                       f"Connected by {link_rule}; embedding_used={str(embedding_used).lower()}",

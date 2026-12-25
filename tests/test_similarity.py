@@ -94,3 +94,24 @@ def test_the_two_scores_are_returned_separately(monkeypatch):
     keyword, embedding = similarity_matrices(['alpha beta', 'gamma delta'])
     assert keyword[0, 1] == 0 and embedding[0, 1] == pytest.approx(.8)
     assert similarity_matrices(['alpha beta', 'gamma delta'], False)[1] is None
+
+
+def test_a_text_is_sent_to_the_model_only_once(monkeypatch):
+    sent = []
+
+    def post(url, json, timeout):
+        sent.extend(json['input'])
+        return Mock(json=lambda: {'embeddings': [[1., len(text)] for text in json['input']]})
+
+    monkeypatch.setattr('trustnet.similarity.requests.post', post)
+    first = similarity_matrices(['one', 'three'])[1]
+    again = similarity_matrices(['three', 'twelve', 'one'])[1]
+    assert sent == ['one', 'three', 'twelve'] and again[0, 2] == pytest.approx(first[0, 1])
+
+
+def test_a_bad_answer_is_not_remembered(monkeypatch):
+    for payload in ({'embeddings': [[0, 0], [1, 2]]}, {'embeddings': [[1, 2]]}):
+        monkeypatch.setattr('trustnet.similarity.requests.post', Mock(return_value=Mock(json=lambda p=payload: p)))
+        assert similarity_matrices(['a b', 'c d'])[1] is None
+    monkeypatch.setattr('trustnet.similarity.requests.post', Mock(side_effect=requests.ConnectionError()))
+    assert similarity_matrices(['a b', 'c d'])[1] is None

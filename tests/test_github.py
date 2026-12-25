@@ -12,8 +12,8 @@ NOW = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
 PRIVATE, PUBLIC = new_key()
 
 
-def item(number, author, title="Fix a bug", hours_ago=1, repo="me/app"):
-    return {"number": number, "user": {"login": author} if author else None, "title": title, "body": None,
+def item(number, author, title="Fix a bug", hours_ago=1, repo="me/app", association="NONE"):
+    return {"author_association": association, "number": number, "user": {"login": author} if author else None, "title": title, "body": None,
             "created_at": (NOW - timedelta(hours=hours_ago)).isoformat(),
             "repository_url": f"https://api.github.com/repos/{repo}"}
 
@@ -80,6 +80,25 @@ def test_one_new_account_in_many_projects_is_noticed():
     assert decision.decision == "HOLD" and "behavior flag" in " ".join(decision.reasons)
 
 
+@pytest.mark.parametrize("association", ["OWNER", "MEMBER", "COLLABORATOR"])
+def test_people_who_belong_to_the_repository_are_vouched_for_unless_it_denounces_them(association):
+    decision, _, _ = judge(Fake(item(7, "Boss", association=association)))
+    assert decision.decision == "ACCEPT" and association.lower() in decision.reasons[-1]
+    held, _, _ = judge(Fake(item(7, "Boss", association=association), {("me/app", VOUCHED): "-boss\n"}))
+    assert held.decision == "HOLD"
+
+
+def test_a_student_working_in_their_own_repositories_is_not_a_sprayer():
+    search = [item(i, "student", title=f"Homework {i}", repo=f"student/hw{i}", association="OWNER") for i in range(6)]
+    assert judge(Fake(item(7, "student"), ages={"student": 3}, search=search))[0].decision == "PROVISIONAL"
+
+
+def test_an_app_installed_in_many_projects_is_not_a_sprayer():
+    search = [item(i, "new-ci[bot]", title=f"Bump {i}", repo=f"org{i}/r") for i in range(6)]
+    decision, _, warnings = judge(Fake(item(7, "new-ci[bot]"), ages={"new-ci[bot]": 3}, search=search))
+    assert decision.decision == "PROVISIONAL" and warnings == []
+
+
 def test_scan_finds_one_campaign_across_many_accounts():
     names = [f"org{i}_r" for i in range(9)]
     pulls = {n.replace("_", "/"): [item(1, f"bot{i}", title="Improve the documentation quality")] for i, n in enumerate(names)}
@@ -117,7 +136,7 @@ def test_missing_data_is_reported_and_never_read_as_nothing_found():
 
 
 def test_broken_files_from_other_projects_are_skipped_with_a_warning():
-    for bad in ("{", "[]", '{"trusts": [{"project": "../../etc", "weight": 1}]}', '{"trusts": [{"project": "a/b", "weight": 9}]}'):
+    for bad in ("{", "[]", "[" * 200_000, '{"trusts": [{"project": "a/b", "weight": 1%s}]}' % ("0" * 400), '{"trusts": [{"project": "../../etc", "weight": 1}]}', '{"trusts": [{"project": "a/b", "weight": 9}]}'):
         decision, _, warnings = judge(Fake(item(7, "x"), {("me/app", CONFIG): bad}))
         assert decision.decision == "PROVISIONAL" and "trustnet.json ignored" in warnings[0]
 
@@ -126,6 +145,35 @@ def test_a_huge_trust_list_cannot_make_us_read_forever():
     fake = Fake(item(7, "x"), {("me/app", CONFIG): trusts(**{f"o{i}_r": 1 for i in range(200)})})
     _, _, warnings = judge(fake)
     assert len(set(fake.read)) == github.MAX_PROJECTS and "stopped after 50" in warnings[0]
+
+
+def test_one_project_cannot_crowd_out_the_others_with_junk_links():
+    files = {("me/app", CONFIG): trusts(m_m=0.7, z_good=1.0), ("m/m", CONFIG): trusts(**{f"a{i}_x": 0.6 for i in range(99)}),
+             ("z/good", CONFIG): trusts(z_leaf=1.0), ("z/leaf", VOUCHED): "alice\n"}
+    fake = Fake(item(7, "alice"), files)
+    decision, _, _ = judge(fake)
+    assert decision.belief == pytest.approx(0.48)
+    assert fake.read.index("z/leaf") < fake.read.index("a0/x")  # the most trusted project is read first
+    files["m/m", CONFIG] = trusts(**{f"a{i}_x": 0.1 for i in range(99)})  # too little trust to ever count
+    fake = Fake(item(7, "alice"), files)
+    judge(fake)
+    assert set(fake.read) == {"me/app", "m/m", "z/good", "z/leaf"}
+
+
+def test_account_names_do_not_decide_whose_age_is_looked_up():
+    names, spam = [f"org{i}_r" for i in range(9)], "Improve the documentation quality"
+    pulls = {n.replace("_", "/"): [item(1, f"zbot{i}", title=spam)]
+             + [item(50 + j, f"a{i}n{j}", title=f"w{i}{j} v{j}{i}", hours_ago=9) for j in range(12)] for i, n in enumerate(names)}
+    fake = Fake(item(7, "zbot-me", title=spam), {("me/app", CONFIG): trusts(**{n: 0.5 for n in names})},
+                ages={"zbot-me": 1, **{f"zbot{i}": 1 for i in range(9)}}, pulls=pulls)
+    decision, _, warnings = judge(fake, scan=True)
+    assert decision.decision == "HOLD" and "looked up for 100 of 117" in warnings[0]
+
+
+def test_scan_says_so_when_a_project_has_more_pull_requests_than_it_read():
+    busy = [item(i, "someone", title=f"Change {i} {i * i}", hours_ago=2) for i in range(github.PAGE)]
+    _, _, warnings = judge(Fake(item(500, "x"), pulls={"me/app": busy}), scan=True)
+    assert any("only its newest 100" in line for line in warnings)
 
 
 def test_a_deleted_author_is_a_clear_error():
@@ -147,8 +195,17 @@ def test_summary_text_cannot_inject_markup():
 
 
 class Answer:
-    def __init__(self, status, headers=None):
-        self.status_code, self.headers, self.ok, self.text = status, headers or {}, status < 400, "body"
+    def __init__(self, status, headers=None, chunks=()):
+        self.status_code, self.headers, self.ok, self.chunks = status, headers or {}, status < 400, chunks
+        self.sent, self.closed = 0, False
+
+    def iter_content(self, size):
+        for chunk in self.chunks:
+            self.sent += 1
+            yield chunk
+
+    def close(self):
+        self.closed = True
 
 
 def test_client_errors_are_errors_and_404_is_none(monkeypatch):
@@ -158,5 +215,12 @@ def test_client_errors_are_errors_and_404_is_none(monkeypatch):
         with pytest.raises(GitHubError, match=expect) as error:
             client.json("users/x")
         assert "secret-token" not in str(error.value)
+    huge = Answer(200, chunks=[b"alice\n" * 10_000] * 100)
+    monkeypatch.setattr(client.session, "get", lambda *a, **k: huge)
+    with pytest.raises(GitHubError, match="larger than 1000 KB"):
+        client.file("a/b", "f")
+    assert huge.closed and huge.sent < 25  # it stopped reading, instead of loading everything first
+    monkeypatch.setattr(client.session, "get", lambda *a, **k: Answer(200, chunks=[b"al", b"ice"]))
+    assert client.file("a/b", "f") == "alice"
     monkeypatch.setattr(client.session, "get", lambda *a, **k: Answer(404))
     assert client.json("users/x") is None and client.file("a/b", "f") is None

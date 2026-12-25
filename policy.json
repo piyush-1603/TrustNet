@@ -7,7 +7,9 @@
     "vouch_weight": 0.8,
     "top_k": 3,
     "no_evidence_factor": 0.5,
-    "flagged_endorser_factor": 0.5
+    "flagged_endorser_factor": 0.5,
+    "vouch_fresh_days": 730,
+    "stale_vouch_factor": 0.5
   },
   "decision": {
     "hold_threshold": 0.5,
@@ -15,7 +17,7 @@
   },
   "campaigns": {
     "similarity_threshold": 0.85,
-    "embedding_threshold": 0.8,
+    "embedding_threshold": 0.76,
     "min_prs": 8,
     "min_projects": 5,
     "fanout_min_projects": 5,

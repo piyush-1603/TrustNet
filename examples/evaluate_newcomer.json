@@ -3,9 +3,9 @@
   "viewer": "proj-01",
   "author": "newcomer-00",
   "decision": "PROVISIONAL",
-  "belief": 0.0,
-  "disbelief": 0.0,
-  "uncertainty": 1.0,
+  "belief": 0,
+  "disbelief": 0,
+  "uncertainty": 1,
   "reasons": [
     "unknown to the projects this viewer trusts: provisional review, not a rejection"
   ],

@@ -3,11 +3,13 @@
   "viewer": "proj-02",
   "author": "bot-00",
   "decision": "HOLD",
-  "belief": 0.0,
-  "disbelief": 0.0,
-  "uncertainty": 1.0,
+  "belief": 0,
+  "disbelief": 0.5519999999999999,
+  "uncertainty": 0.44800000000000006,
   "reasons": [
-    "listed in campaign advisory campaign-a12518d09843 from proj-01 (trust 0.69, path proj-02 > proj-01)"
+    "denounced by proj-01 (strength 0.55, path proj-02 > proj-01)",
+    "listed in campaign advisory campaign-cc2156b9b11d from proj-01 (trust 0.69, path proj-02 > proj-01)",
+    "disbelief 0.55 is at least 0.5 and above belief 0.00"
   ],
   "paths": [
     [

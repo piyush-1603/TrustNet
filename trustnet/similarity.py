@@ -1,11 +1,16 @@
 """PR text similarity, with optional local embeddings and an offline baseline."""
 
+import os
+
 import numpy as np
 import requests
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+OLLAMA = os.environ.get("TRUSTNET_OLLAMA", "http://localhost:11434").rstrip("/")
 BATCH = 32  # texts per Ollama request, so a large network does not hit one request timeout
+MAX_KNOWN = 20_000
+_known = {}  # text -> vector from the model, for this run only: `report` and `benchmark` compare the same texts repeatedly
 
 
 def _keyword_matrix(texts):
@@ -20,23 +25,31 @@ def _keyword_matrix(texts):
 
 def _embedding_matrix(texts):
     """Cosine matrix from nomic-embed-text via a local Ollama server, or None if it is unavailable."""
+    if len(_known) > MAX_KNOWN:
+        _known.clear()
     try:
-        vectors = []
-        for start in range(0, len(texts), BATCH):
+        new, vectors = [text for text in texts if text not in _known], []
+        for start in range(0, len(new), BATCH):
+            batch = new[start:start + BATCH]
             response = requests.post(
-                "http://localhost:11434/api/embed",
-                json={"model": "nomic-embed-text", "input": texts[start:start + BATCH]},
+                f"{OLLAMA}/api/embed",
+                json={"model": "nomic-embed-text", "input": batch},
                 timeout=(2, 30),
             )
             response.raise_for_status()
             # Verified locally: /api/embed returned {"embeddings": [[float, ...], ...]},
             # shape (n, 768) for n nomic-embed-text inputs (2026-10-31).
-            vectors.extend(response.json()["embeddings"])
-        vectors = np.asarray(vectors, dtype=float)
-        if (vectors.ndim != 2 or vectors.shape[0] != len(texts)
-                or vectors.shape[1] == 0 or not np.isfinite(vectors).all()
-                or np.any(np.linalg.norm(vectors, axis=1) == 0)):
-            raise ValueError("invalid Ollama embedding batch")
+            answer = response.json()["embeddings"]
+            if len(answer) != len(batch):
+                raise ValueError("wrong number of embeddings")
+            vectors.extend(answer)
+        if new:  # check the raw answer, before equal texts are merged
+            checked = np.asarray(vectors, dtype=float)
+            if (checked.ndim != 2 or checked.shape[1] == 0 or not np.isfinite(checked).all()
+                    or np.any(np.linalg.norm(checked, axis=1) == 0)):
+                raise ValueError("invalid Ollama embedding batch")
+            _known.update(zip(new, checked))
+        vectors = np.asarray([_known[text] for text in texts])
         return np.clip(cosine_similarity(vectors), 0, 1)
     except Exception:
         # Model/HTTP/JSON errors must not stop the offline detector.

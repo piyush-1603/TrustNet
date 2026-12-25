@@ -2,7 +2,7 @@ name: TrustNet
 # pull_request_target runs this file and the action from the base branch, never the pull request's code.
 on:
   pull_request_target:
-    types: [opened, reopened]
+    types: [opened, reopened, edited]   # edited: the text can be changed into spam after the first check
 
 permissions:
   contents: read

@@ -93,11 +93,8 @@ def test_ablation_command_never_flags_the_reworded_campaign_without_the_model():
     result = run("ablation", "--json")
     assert result.returncode == 0, result.stderr
     data = json.loads(result.stdout)
-    assert data["model_off"]["flagged"] is False
-    if data["model_available"]:                       # only when Ollama happens to be running
-        assert data["model_on"]["flagged"] and data["honest_flagged_with_model"] == []
-    else:
-        assert data["model_on"] is None
+    assert data["words_only"]["flagged_without_model"] == 0 and data["same_link"]["flagged_without_model"] == 12
+    assert data["model_available"] is False and data["words_only"]["similar_with_model"] is None
 
 
 def test_a_mistyped_project_is_an_error_not_an_answer(network):
