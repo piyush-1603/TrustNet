@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustNet: try to get spam past it</title>
+<meta name="description" content="Play the spammer against TrustNet, a decentralized trust and spam detector for open source pull requests.">
+<style>
+@font-face{font-family:"Schibsted Grotesk";font-weight:400 900;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/schibsted-grotesk@5.3.0/files/schibsted-grotesk-latin-wght-normal.woff2) format("woff2")}
+:root{color-scheme:light dark;--page:#e9edf8;--panel:#fff;--ink:#1a2147;--soft:#545d85;--line:#c9d1e8;--quiet:#8f99bf;--held:#2747d9;--through:#d6246e;--wrong:#a86400;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--page:#0f1326;--panel:#171c33;--ink:#e8ebfa;--soft:#a9b1d4;--line:#333b60;--quiet:#737da8;--held:#6c8cff;--through:#f0508f;--wrong:#c98500;--on:#0f1326}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.5 "Schibsted Grotesk",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:auto;padding:0 24px}
+a{color:var(--held)}
+:focus-visible{outline:3px solid var(--held);outline-offset:2px}
+header.wrap{display:flex;justify-content:space-between;align-items:baseline;padding-top:20px;padding-bottom:36px}
+header b{font-size:20px;font-weight:800}
+h1,h2{font-weight:800;letter-spacing:-.025em;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,5.6vw,64px)}
+h2{font-size:clamp(28px,4vw,44px);max-width:32ch}
+.lead{font-size:18px;max-width:76ch;color:var(--soft);margin:14px 0 24px}
+section{padding-bottom:88px}
+.presets,.presets div{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.presets{column-gap:28px;margin-bottom:16px}
+.presets span{color:var(--soft)}
+button{font:600 15px/1.2 inherit;font-family:inherit;color:var(--ink);background:none;border:1.5px solid var(--quiet);border-radius:99px;padding:9px 15px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--page)}
+.game{display:grid;grid-template-columns:minmax(0,1fr) 300px;background:var(--panel);border-radius:6px}
+.field{padding:24px;min-width:0}
+.controls{border-left:1px solid var(--line);padding:24px;display:flex;flex-direction:column;gap:18px}
+.verdict{font-size:clamp(22px,3vw,30px);font-weight:700;line-height:1.15;letter-spacing:-.015em;margin:0}
+.because{color:var(--soft);margin:8px 0 16px;min-height:3em;max-width:72ch}
+.plot{position:relative}
+#plot{display:block;width:100%}
+#plot .row{stroke:var(--line);stroke-width:1;opacity:.55}
+#plot text{fill:var(--soft);font-size:13px}
+#plot .mine{transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.other{fill:var(--panel);stroke:var(--quiet);stroke-width:1.5}
+.held{fill:var(--held)}.wrong{fill:var(--wrong)}.through{fill:var(--through)}.bar{fill:var(--panel)}
+.ring{stroke:var(--panel);stroke-width:1.5}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--page);border-radius:4px;padding:8px 10px;font-size:13px;line-height:1.35;max-width:240px;z-index:2}
+.tip b{display:block}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;list-style:none;margin:14px 0 0;padding:0;font-size:14px;color:var(--soft)}
+.legend li{display:flex;align-items:center;gap:7px}
+.legend svg{width:16px;height:16px}
+label,legend{font-weight:600;font-size:15px}
+fieldset{border:0;padding:0;margin:0}
+select,textarea{display:block;width:100%;margin-top:6px;font:400 15px/1.4 inherit;font-family:inherit;color:var(--ink);background:var(--page);border:1px solid var(--quiet);border-radius:4px;padding:8px 10px}
+textarea{resize:vertical;min-height:92px}
+textarea:disabled{opacity:.55}
+.range{display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+.range output{font-variant-numeric:tabular-nums;font-size:15px}
+input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--held);margin:4px 0}
+input[type=checkbox]{accent-color:var(--held);width:18px;height:18px;margin:2px 0 0;flex:none}
+.check{display:flex;gap:10px;font-weight:400}
+.brief{display:none}
+.note{font-size:14px;color:var(--soft);margin:0}
+details{margin-top:18px;font-size:15px}
+summary{cursor:pointer;font-weight:600}
+.scroll{overflow:auto;max-height:340px;margin-top:10px}
+table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}
+th,td{padding:6px 14px 6px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.claims{display:grid;gap:12px;max-width:62ch;margin-bottom:28px}
+.answers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--panel);border-radius:6px}
+.answers article{padding:24px}
+.answers article+article{border-left:1px solid var(--line)}
+.answers h3{font-size:16px;font-weight:600;margin:0}
+.answers p{margin:0}
+.says{font-size:26px;font-weight:800;letter-spacing:-.01em;margin:14px 0 4px!important;display:flex;align-items:center;gap:9px}
+.says svg{width:22px;height:22px;flex:none}
+.answers ul{padding-left:18px;margin:14px 0 0;font-size:14px;color:var(--soft);overflow-wrap:anywhere}
+.votes{padding:18px 24px;margin:0 0 12px;border:1.5px dashed var(--quiet);border-radius:6px}
+.map-wrap{overflow-x:auto;background:var(--panel);border-radius:6px;padding:12px 16px;margin-top:12px}
+svg.trust-map{display:block;width:100%}
+.trust-map text{font-size:13px;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.trust-map .value,.trust-map .head{fill:var(--soft);font-size:12px}
+.trust-map circle{fill:var(--held)}
+.trust-map circle.none{fill:var(--panel);stroke:var(--quiet);stroke-width:1.5}
+.trust-map circle.hit{fill:transparent}
+.trust-map .edges path{fill:none;stroke:var(--held);opacity:.35}
+.map-wrap+details{display:none}
+.plain{max-width:68ch}
+.plain li{margin:8px 0}
+footer.wrap{border-top:1px solid var(--line);padding-top:24px;padding-bottom:48px;color:var(--soft);font-size:15px}
+@media(max-width:860px){
+ .game{grid-template-columns:1fr}.controls{border-left:0;border-top:1px solid var(--line)}
+ .brief{display:block;position:sticky;top:0;z-index:1;margin:-16px 0 0;padding:12px 0;background:var(--panel);border-bottom:1px solid var(--line);font-weight:700}
+ .answers{grid-template-columns:1fr}.answers article+article{border-left:0;border-top:1px solid var(--line)}
+}
+@media(max-width:560px){.wrap{padding:0 16px}.field,.controls,.answers article{padding:16px}.presets span{width:100%}.because{min-height:4.5em}}
+@media(prefers-reduced-motion:reduce){#plot .mine{transition:none}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<g id="other"><circle class="other" r="3.2"/></g>
+<g id="held"><circle class="held ring" r="6.5"/><rect class="bar" x="-3.4" y="-1.2" width="6.8" height="2.4"/></g>
+<g id="wrong"><circle class="wrong ring" r="6.5"/><rect class="bar" x="-3.4" y="-1.2" width="6.8" height="2.4"/></g>
+<g id="through"><path class="through ring" d="M0-7 7 0 0 7-7 0z"/></g>
+<g id="fine"><circle class="other" r="5" style="stroke:var(--ink);stroke-width:2"/></g>
+</defs></svg>
+
+<header class="wrap"><b>TrustNet</b><a href="https://github.com/piyush-1603/TrustNet">Code on GitHub</a></header>
+
+<main class="wrap">
+<section aria-labelledby="play">
+ <h1 id="play">Try to get spam past TrustNet</h1>
+ <p class="lead">Open source projects get flooded with adverts dressed up as pull requests, posted by many new accounts in many projects. Here you run the accounts. The real detector checks every move you make, in your browser.</p>
+ <div class="presets" id="presets"></div>
+ <div class="game">
+  <div class="field">
+   <p class="verdict" id="verdict" aria-live="polite"></p>
+   <p class="because" id="because"></p>
+   <div class="plot"><svg id="plot" role="img" aria-label="Every pull request by project and time. The table below has the same data."></svg><div class="tip" id="tip" hidden></div></div>
+   <ul class="legend" id="legend"></ul>
+   <details><summary>The added pull requests as a table</summary><div class="scroll"><table><thead><tr><th>Project</th><th>Account</th><th>Account age</th><th>Title</th><th>Result</th></tr></thead><tbody id="rows"></tbody></table></div></details>
+  </div>
+  <form class="controls" id="controls" aria-label="Your spam campaign">
+   <p class="brief" id="brief" aria-hidden="true"></p>
+   <label>Your message<textarea id="message" maxlength="2000"></textarea></label>
+   <label>Make the copies look different<select id="disguise">
+    <option value="same">Don't, send exact copies</option>
+    <option value="hidden">Add hidden random text</option>
+    <option value="letters">Swap in look-alike letters</option>
+    <option value="noise">Add visible random words</option>
+    <option value="link">Reword it, keep the link</option>
+    <option value="reworded">Reword it, no link</option>
+    <option value="unique">Send different nonsense each time</option></select></label>
+   <div class="range"><label for="accounts">Accounts</label><output id="accounts-out"></output><input type="range" id="accounts"></div>
+   <div class="range"><label for="each">Pull requests per account</label><output id="each-out"></output><input type="range" id="each"></div>
+   <div class="range"><label for="projects">Projects to hit</label><output id="projects-out"></output><input type="range" id="projects"></div>
+   <div class="range"><label for="hours">Spread over</label><output id="hours-out"></output><input type="range" id="hours"></div>
+   <label class="check"><input type="checkbox" id="old">Use accounts that are years old</label>
+   <p class="note" id="status"></p>
+  </form>
+ </div>
+</section>
+
+<section aria-labelledby="trust">
+ <h2 id="trust">One contributor, a different answer for each project</h2>
+ <p class="lead">There is no global score. Each project asks only the projects it trusts, and trust fades with every step. So a crowd of made-up projects can shout as loudly as it likes. Riya has opened a pull request; choose who says what about them.</p>
+ <div class="claims" id="claims"></div>
+ <p class="votes" id="votes"></p>
+ <div class="answers" id="answers" aria-live="polite"></div>
+ <details><summary>See whom each project trusts</summary><div id="maps"></div></details>
+</section>
+
+<section aria-labelledby="limits" class="plain">
+ <h2 id="limits">What this page can't tell you</h2>
+ <ul>
+  <li>Everyone on this page is invented. On 4,827 real pull requests from 47 well-known projects, TrustNet flagged none. Only 47 of them came from new accounts, though, and nobody has labelled which ones were spam.</li>
+  <li>Old accounts, very slow campaigns and rewording without a link do get through. You can try each of them above.</li>
+  <li>A held pull request waits for a person to decide. Nothing is closed or blocked automatically.</li>
+ </ul>
+ <p><a href="https://github.com/piyush-1603/TrustNet/blob/main/docs/ROADMAP.md">Read the 34 bugs we found by attacking it, and how it was measured</a></p>
+</section>
+</main>
+<footer class="wrap">Built by Team Sophons for Hacktoberfest 2026 Hack Day. What you type stays in your browser. Python runs here through Pyodide, loaded from jsDelivr.</footer>
+
+<script type="application/json" id="data">__DATA__</script>
+<script type="application/octet-stream" id="code">__CODE__</script>
+<script>
+const $ = id => document.getElementById(id), data = JSON.parse($('data').textContent);
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const svg = (tag, attrs, parent) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent?.append(e); return e; };
+const icon = name => { const s = svg('svg', {viewBox: '-8 -8 16 16', 'aria-hidden': 'true'}); svg('use', {href: '#' + name}, s); return s; };
+const HOURS = [1, 2, 6, 10, 24, 48, 72, 120, 240], NUMBERS = ['accounts', 'each', 'projects'];
+const OWN_WORDS = ['same', 'hidden', 'letters', 'noise'];
+let preset = data.presets[0], result = preset.result;
+
+// ---- the field: one line per project, time from left to right ----
+const START = -720, END = 250, ROW = 14, TOP = 10;
+const plot = $('plot'), grid = svg('g', {}, plot), others = svg('g', {}, plot), mine = svg('g', {}, plot);
+const kind = pr => pr.held ? (pr.sent && !preset?.honest ? 'held' : 'wrong') : pr.sent ? (preset?.honest ? 'fine' : 'through') : 'other';
+const WORDS = {held: 'held for review', wrong: 'held, although honest', through: 'got through', fine: 'not held', other: 'not held'};
+const age = pr => pr.age == null ? 'unknown' : pr.age < 60 ? `${pr.age} day${pr.age === 1 ? '' : 's'}` : pr.age < 730 ? `${Math.round(pr.age / 30)} months` : `${Math.floor(pr.age / 365)} years`;
+
+function draw() {
+  const width = plot.clientWidth || 700, height = TOP + result.rows * ROW + 26;
+  const x = hour => 8 + (hour - START) / (END - START) * (width - 16), y = row => TOP + row * ROW + ROW / 2;
+  plot.setAttribute('viewBox', `0 0 ${width} ${height}`); plot.style.height = height + 'px';
+  grid.replaceChildren(); $('tip').hidden = true;
+  for (let i = 0; i < result.rows; i++) svg('path', {class: 'row', d: `M0 ${y(i)}H${width}`}, grid);
+  const arrive = preset?.honest ? 'they arrive' : 'you start';
+  const narrow = width < 480;  // a phone: keep the labels apart
+  for (const [hour, text, anchor] of [[START, '30 days earlier', 'start'], [0, arrive, narrow ? 'end' : 'middle'], [240, narrow ? '+10 days' : '10 days later', 'end']])
+    svg('text', {x: x(hour), y: height - 5, 'text-anchor': anchor}, grid).textContent = text;
+  const place = (layer, prs) => {
+    while (layer.children.length > prs.length) layer.lastChild.remove();
+    prs.forEach((pr, i) => {
+      const node = layer.children[i] || svg('use', {class: layer === mine ? 'mine' : ''}, layer);
+      node.setAttribute('href', '#' + kind(pr));
+      node.style.transform = `translate(${x(pr.hour).toFixed(1)}px,${y(pr.row)}px)`;
+      node.pr = pr;
+    });
+  };
+  place(others, result.prs.filter(pr => !pr.sent)); place(mine, result.prs.filter(pr => pr.sent));
+}
+plot.addEventListener('pointermove', event => {  // the nearest pull request within 14 pixels
+  const box = plot.getBoundingClientRect(), px = event.clientX - box.left, py = event.clientY - box.top;
+  let best = 14, found = null;
+  for (const node of [...others.children, ...mine.children]) {
+    const [, nx, ny] = node.style.transform.match(/\(([-\d.]+)px, ?([-\d.]+)px/), far = Math.hypot(nx - px, ny - py);
+    if (far <= best) { best = far; found = node.pr; }
+  }
+  const tip = $('tip'); tip.hidden = !found; if (!found) return;
+  tip.replaceChildren(make('b', found.title), `${found.author}, account age ${age(found)}`, make('br'), `${found.project}: ${WORDS[kind(found)]}`);
+  tip.style.left = Math.max(0, Math.min(px + 12, box.width - 240)) + 'px'; tip.style.top = py + 14 + 'px';
+});
+plot.addEventListener('pointerleave', () => $('tip').hidden = true);
+
+function show() {
+  const {sent, caught, wrong, others: ordinary} = result, honest = preset?.honest;
+  const rest = wrong ? `${wrong} of ${ordinary} honest ones held by mistake.` : `None of the ${ordinary} honest ones were.`;
+  $('verdict').textContent = honest
+    ? (caught ? `${caught} of ${sent} honest beginners were held. That is a mistake.` : `None of these ${sent} beginners were held.`)
+    : caught === sent ? `All ${sent} of your pull requests were held. ${rest}`
+    : caught ? `${caught} of your ${sent} pull requests were held. ${rest}` : `You got through. None of your ${sent} pull requests were held.`;
+  $('brief').textContent = `${caught} of ${sent} held` + (wrong ? `, and ${wrong} honest ones` : '');
+  $('because').textContent = honest
+    ? (caught ? 'Same text, same hour, all new accounts: from the outside a workshop looks exactly like a campaign. A person has to tell them apart.'
+              : 'Their pull requests sound alike, but nobody shares a whole sentence or a link, and sounding alike is never enough.')
+    : result.missed || `Evidence: ${result.evidence.join('. ')}.`;
+  const kinds = [...new Set(result.prs.map(kind))].sort();
+  const names = {other: 'Ordinary pull request', held: 'Yours, held', through: 'Yours, got through', wrong: 'Honest, held by mistake', fine: 'Beginner, not held'};
+  $('legend').replaceChildren(...kinds.map(k => { const li = make('li'); li.append(icon(k), names[k]); return li; }));
+  $('rows').replaceChildren(...result.prs.filter(pr => pr.sent).map(pr => { const tr = make('tr'); tr.append(...[pr.project, pr.author, age(pr), pr.title, WORDS[kind(pr)]].map(t => make('td', t))); return tr; }));
+  for (const b of $('presets').querySelectorAll('button')) b.setAttribute('aria-pressed', b.value === preset?.id);
+  draw();
+}
+
+// ---- the controls ----
+function labels() {
+  for (const n of NUMBERS) $(n + '-out').textContent = $(n).value;
+  const h = HOURS[$('hours').value]; $('hours-out').textContent = h === 1 ? '1 hour' : h < 48 ? h + ' hours' : h / 24 + ' days';
+  $('message').disabled = !OWN_WORDS.includes($('disguise').value);
+}
+function fill(s) {
+  for (const n of NUMBERS) { [$(n).min, $(n).max] = data.limits[n]; $(n).value = s[n]; }
+  $('hours').max = HOURS.length - 1; $('hours').value = HOURS.indexOf(s.hours);
+  $('message').value = s.message; $('disguise').value = s.disguise; $('old').checked = s.old; labels();
+}
+const settings = () => ({message: $('message').value, disguise: $('disguise').value, hours: HOURS[$('hours').value], old: $('old').checked,
+                         ...Object.fromEntries(NUMBERS.map(n => [n, +$(n).value]))});
+for (const honest of [false, true]) {
+  const group = make('div'); group.append(make('span', honest ? 'Or send honest people' : 'Start with')); $('presets').append(group);
+  for (const p of data.presets.filter(p => !!p.honest === honest)) {
+    const b = make('button', p.label); b.value = p.id; b.type = 'button';
+    b.onclick = () => { clearTimeout(timer); wanted = null; sentNow++; preset = p; result = p.result; fill(p.settings); show(); };
+    group.append(b);
+  }
+}
+
+// ---- Python, in a worker so that the page never freezes ----
+let worker, ready = false, failed = false, busy = false, wanted = null, sentNow = 0, timer, slow;
+const RUNNING = 'Python is running in this tab. Change anything.';
+const say = text => $('status').textContent = text;
+function start() {
+  const source = `import {loadPyodide} from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
+    let answer;
+    onmessage = async ({data}) => {
+      try {
+        if (data.code) {
+          const py = await loadPyodide(); await py.loadPackage('numpy', {messageCallback() {}});
+          py.unpackArchive(Uint8Array.from(atob(data.code), c => c.charCodeAt(0)).buffer, 'zip', {extractDir: '/demo'});
+          answer = py.runPython("import sys; sys.path.insert(0, '/demo'); import standins; standins.install(); import engine; engine.answer");
+          postMessage({ready: true});
+        } else postMessage({id: data.id, result: JSON.parse(answer(data.request))});
+      } catch (error) { postMessage({error: String(error)}); }
+    };`;
+  // A data address instead of a blob: Chrome refuses blob modules when the page is opened from disk.
+  worker = new Worker('data:text/javascript,' + encodeURIComponent(source), {type: 'module'});
+  worker.onerror = () => fail('could not start');
+  worker.onmessage = ({data: m}) => {
+    if (m.error) return fail(m.error);
+    if (m.ready) { ready = true; performance.mark('python-ready'); say(RUNNING); }
+    else { busy = false; clearTimeout(slow); say(RUNNING); if (m.id === sentNow) { preset = null; result = m.result; show(); } }
+    next();
+  };
+  say('Getting Python ready (about 9 MB). The examples above already work.');
+  worker.postMessage({code: $('code').textContent.trim()});
+}
+function fail(reason) {
+  console.error('TrustNet demo:', reason); failed = true; worker?.terminate();
+  say('Python could not be loaded, so these controls do nothing. The examples above still work. Reload the page to try again.');
+}
+function next() {
+  if (!ready || busy || !wanted) return;
+  busy = true; slow = setTimeout(() => say('Checking every pull request…'), 400);
+  worker.postMessage({id: sentNow, request: JSON.stringify(wanted)}); wanted = null;
+}
+$('controls').addEventListener('input', () => {
+  labels(); if (failed) return;
+  if (!ready) say('Python is still loading. Your change will run as soon as it is ready.');
+  clearTimeout(timer); timer = setTimeout(() => { wanted = settings(); sentNow++; next(); }, 120);
+});
+$('controls').addEventListener('submit', event => event.preventDefault());
+
+// ---- trust: every combination was worked out by the trust engine when the page was built ----
+const MEANS = {ACCEPT: 'review as usual', PROVISIONAL: 'unknown, a person takes a look', HOLD: 'wait until a person clears it'};
+const MARK = {ACCEPT: 'M-6 0-2 4 6-5', HOLD: 'M-5 0H5', PROVISIONAL: 'M0-6V1M0 5.5V5.6'};
+function showTrust() {
+  const on = data.claims.filter(c => $(c.id).checked).map(c => c.id).sort(), {votes, answers} = data.trust[on.join(',')];
+  $('votes').replaceChildren('Simply counting votes would say ', make('b', votes), ' to everybody.');
+  $('answers').replaceChildren(...answers.map(a => {
+    const card = make('article'), says = make('p', null, 'says'), mark = svg('svg', {viewBox: '-8 -8 16 16', 'aria-hidden': 'true'}), list = make('ul');
+    svg('path', {d: MARK[a.decision], fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round'}, mark);
+    says.append(mark, a.decision);
+    list.append(...a.reasons.map(r => make('li', r)));
+    if (a.ignored) list.append(make('li', `${a.ignored} statement${a.ignored > 1 ? 's' : ''} ignored or limited`));
+    card.append(make('h3', a.viewer), says, make('p', MEANS[a.decision]), list); return card;
+  }));
+  $('maps').innerHTML = data.maps[on.includes('infiltrate') ? 'after' : 'before'].join('');  // built and escaped by trustnet/graph.py
+}
+for (const c of data.claims) {
+  const label = make('label', null, 'check'), box = make('input'); box.type = 'checkbox'; box.id = c.id; box.checked = c.on; box.onchange = showTrust;
+  label.append(box, c.label); $('claims').append(label);
+}
+
+fill(preset.settings); show(); showTrust(); start();
+new ResizeObserver(draw).observe(plot.parentElement);
+</script>
+</body>
+</html>

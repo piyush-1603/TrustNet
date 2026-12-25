@@ -16,6 +16,12 @@ as distrusted.
 python -m trustnet github --repo ghostty-org/ghostty --pr <number>
 ```
 
+**Try it as the spammer**, in a browser page that runs this package through Pyodide:
+
+```bash
+python demo/build.py          # writes out/demo/index.html; open it in a browser
+```
+
 **Results at a glance** (simulated network, seed 42, reproducible with the commands below)
 
 | | |
@@ -27,7 +33,7 @@ python -m trustnet github --repo ghostty-org/ghostty --pr <number>
 | Newcomers | No history means PROVISIONAL (human review), never HOLD |
 | Real pull requests | 4,827 from 47 well-known projects, first week of October 2026: 0 flagged; 12 of 12 spam PRs planted among them found ([details](docs/ROADMAP.md#4-measured-on-real-pull-requests)) |
 | Attacks on our own code | 34 bugs found and fixed after the hackathon ([list](docs/ROADMAP.md)) |
-| Tests | 347 pass without Ollama or internet (1 more needs Ollama) |
+| Tests | 365 pass without Ollama or internet (1 more needs Ollama) |
 
 Except for the row on real pull requests, all figures come from synthetic data. They are regression results, not evidence of
 general attack resistance.
@@ -379,7 +385,7 @@ the viewer trusts strongly that turns malicious.
 ## Testing
 
 ```bash
-pytest -q          # 347 tests, no Ollama or internet needed
+pytest -q          # 365 tests, no Ollama or internet needed
 ```
 
 CI runs the same command on every pull request (Python 3.11). Tests cover the trust formulas and every decision
@@ -443,8 +449,9 @@ trustnet/             Python package
   cli.py, __main__.py command-line interface (python -m trustnet)
 policy.json           every numeric threshold, with a hash printed in outputs
 action.yml            GitHub Action wrapper around `trustnet github`
+demo/                 the interactive demo page (build.py makes one HTML file)
 scripts/measure_real.py  how often real pull requests get flagged (totals only)
-tests/                347 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
+tests/                365 tests: trust, loaders, models, campaigns, similarity, advisory, ablation,
                       fanout, lab, simulate, report, CLI, and four hand-made fixture networks
 docs/
   PLAN.md             build plan, data contract, decision log

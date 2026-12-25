@@ -127,6 +127,7 @@ Account ages are estimated from account numbers, which GitHub gives out in order
 
 1. Ask one real maintainer to run the Action for a month and record where it was wrong. This is the only way to learn how much
    real spam it finds.
-2. Host `examples/report.html` on GitHub Pages, so that people can look at it without installing anything.
+2. Publish the demo page (`demo/`), so that people can try the detector without installing anything. It is built and tested;
+   `.github/workflows/pages.yml` publishes it, by hand only, once GitHub Pages is switched on in the repository settings.
 3. Label a sample of real spam by hand (for example PRs that projects marked `spam` or `invalid`) and measure detection on it.
 4. Accept an optional repository number next to the name in `trustnet.json`, so a renamed repository cannot be impersonated.
