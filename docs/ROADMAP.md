@@ -75,8 +75,8 @@ These are open problems, not oversights. The benchmark keeps the first four visi
 - **A trusted project that turns malicious** can still get someone accepted (the lab's failing control).
 - **Framing an unvouched newcomer** by copying their PR still gets them held for review. It also halves the weight of
   other vouches from projects that vouched for a framed person.
-- **Renamed repositories:** trust is given to a name. If a project is renamed and someone else takes the old name, they
-  inherit the trust until the list is updated.
+- **Renamed repositories:** trust is given to a name by default. Adding an optional GitHub repository number
+  (`"id": 123456`) next to `"project"` in `.github/trustnet.json` pins it so a renamed repository cannot be impersonated.
 - **Thresholds** are tuned on synthetic data. Section 4 measures how much real traffic they flag, not how much spam they find.
 
 ## 4. Measured on real pull requests
@@ -127,6 +127,6 @@ Account ages are estimated from account numbers, which GitHub gives out in order
 
 1. Ask one real maintainer to run the Action for a month and record where it was wrong. This is the only way to learn how much
    real spam it finds.
-2. Host `examples/report.html` on GitHub Pages, so that people can look at it without installing anything.
+2. Publish the demo page (`demo/`), so that people can try the detector without installing anything. It is built and tested;
+   `.github/workflows/pages.yml` publishes it, by hand only, once GitHub Pages is switched on in the repository settings.
 3. Label a sample of real spam by hand (for example PRs that projects marked `spam` or `invalid`) and measure detection on it.
-4. Accept an optional repository number next to the name in `trustnet.json`, so a renamed repository cannot be impersonated.

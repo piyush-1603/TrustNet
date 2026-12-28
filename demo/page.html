@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustNet: a spam filter for open source projects</title>
+<meta name="description" content="See how TrustNet spots spam pull requests across many open source projects, then try to get past it.">
+<style>
+@font-face{font-family:"Schibsted Grotesk";font-weight:400 900;font-display:swap;src:url(https://cdn.jsdelivr.net/npm/@fontsource-variable/schibsted-grotesk@5.3.0/files/schibsted-grotesk-latin-wght-normal.woff2) format("woff2")}
+:root{color-scheme:light dark;--page:#e9edf8;--panel:#fff;--well:#f4f6fc;--ink:#1a2147;--soft:#4f5880;--line:#cdd5ea;--quiet:#8f99bf;--spam:#d6246e;--blue:#2747d9;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--page:#0f1326;--panel:#171c33;--well:#1f2542;--ink:#e8ebfa;--soft:#aeb6d8;--line:#333b60;--quiet:#737da8;--spam:#f0508f;--blue:#7c99ff;--on:#0f1326}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--page);color:var(--ink);font:400 16px/1.5 "Schibsted Grotesk",system-ui,sans-serif}
+.wrap{max-width:1180px;margin:auto;padding:0 24px}
+a{color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+header.wrap{display:flex;justify-content:space-between;align-items:baseline;padding-top:18px;padding-bottom:22px}
+header b{font-size:20px;font-weight:800}
+h1,h2,h3,p{margin:0}
+h1,h2{font-weight:800;letter-spacing:-.025em;line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,52px)}
+h2{font-size:clamp(28px,3.6vw,42px)}
+h3{font-size:16px;font-weight:700}
+.lead{font-size:18px;max-width:74ch;color:var(--soft);margin:10px 0 22px}
+.lead b{color:var(--ink);font-weight:600}
+section{padding-bottom:80px}
+.soft{color:var(--soft)}
+button{font:600 15px/1.25 inherit;font-family:inherit;color:var(--ink);background:none;border:1.5px solid var(--quiet);border-radius:8px;padding:9px 14px;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button.go{background:var(--blue);border-color:var(--blue);color:var(--on);font-size:17px;padding:13px 20px}
+button.go:hover{filter:brightness(1.1)}
+
+/* steps */
+.steps{display:flex;list-style:none;margin:0;padding:0;gap:4px;overflow-x:auto;scrollbar-width:none}
+.steps button{border:0;border-radius:8px 8px 0 0;padding:12px 16px;color:var(--soft);white-space:nowrap}
+.steps button:hover{color:var(--ink)}
+.steps [aria-current]{background:var(--panel);color:var(--ink)}
+.steps li:last-child{margin-left:auto}
+
+/* the stage: sender, inboxes, held */
+.stage{background:var(--panel);border-radius:0 0 8px 8px;padding:24px}
+.say{display:flex;gap:24px;align-items:center;justify-content:space-between;min-height:92px;margin-bottom:22px}
+.say h2{font-size:clamp(22px,2.7vw,30px);letter-spacing:-.018em}
+.say p{color:var(--soft);margin-top:6px;max-width:66ch}
+.say button{flex:none}
+.flow{display:grid;grid-template-columns:240px 26px minmax(0,1fr) 26px 230px;gap:10px}
+.flow>div>h3{margin-bottom:2px}
+.flow>div>p{font-size:14px;color:var(--soft);margin-bottom:10px;min-height:21px}
+.arrow{align-self:center;fill:var(--quiet);width:26px;height:26px}
+.letter{border:1.5px solid var(--quiet);border-radius:6px;padding:12px;font-size:14px;margin-bottom:10px;overflow-wrap:anywhere}
+.letter b{display:block;font-size:15px;margin-bottom:4px}
+.letter i{font-style:normal;color:var(--soft);text-decoration:line-through;text-decoration-color:var(--quiet)}
+.letter mark{background:none;color:var(--spam);font-weight:600}
+.facts{list-style:none;margin:12px 0 0;padding:0;font-size:15px}
+.facts li{padding:3px 0}
+.facts b{font-variant-numeric:tabular-nums}
+.inboxes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.inbox{background:var(--well);border-radius:5px;padding:5px 6px 7px;min-height:62px}
+.inbox small{display:block;font-size:12px;color:var(--soft);line-height:1.3;margin-bottom:3px}
+.pile{display:flex;flex-wrap:wrap;gap:3px;align-content:flex-start}
+.env{width:17px;height:12px;display:block;color:var(--quiet);--fill:currentColor;--flap:var(--panel)}
+.env.normal{--fill:none;--flap:currentColor}
+.env.left{visibility:hidden}
+.env.spam{color:var(--spam)}.env.student{color:var(--blue)}
+.tray{border:2px dashed var(--quiet);border-radius:6px;padding:12px;min-height:200px}
+.tray .pile{gap:5px}
+.tray .env{width:26px;height:18px}
+.tray.many .env{width:15px;height:11px}
+.tray.full{border-style:solid;border-color:var(--ink)}
+.tray .soft{font-size:14px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 22px;list-style:none;margin:16px 0 0;padding:0;font-size:14px;color:var(--soft)}
+.legend li{display:flex;align-items:center;gap:8px}
+.legend .env{width:22px;height:15px}
+
+/* your turn */
+.controls{display:flex;flex-direction:column;gap:14px}
+label{font-weight:600;font-size:14px}
+select,textarea{display:block;width:100%;margin-top:5px;font:400 14px/1.4 inherit;font-family:inherit;color:var(--ink);background:var(--well);border:1px solid var(--quiet);border-radius:5px;padding:8px}
+textarea{resize:vertical;min-height:84px}
+textarea:disabled{opacity:.55}
+.range{display:grid;grid-template-columns:1fr auto}
+.range output{font-variant-numeric:tabular-nums;font-size:14px}
+input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--blue);margin:4px 0 0}
+input[type=checkbox]{accent-color:var(--blue);width:18px;height:18px;margin:1px 0 0;flex:none}
+.check{display:flex;gap:9px;font-weight:400}
+
+/* Riya */
+.lanes{background:var(--panel);border-radius:8px;padding:8px 24px}
+.lane{display:grid;grid-template-columns:200px 110px minmax(0,1fr) 40px 230px;align-items:center;gap:12px;padding:18px 0}
+.lane+.lane{border-top:1px solid var(--line)}
+.who{font-weight:700;font-size:17px}
+.who small,.verdict small{display:block;font-weight:400;font-size:14px;color:var(--soft)}
+.trusts{font-size:14px;color:var(--soft);text-align:center;border-bottom:2px solid var(--quiet);padding-bottom:3px;position:relative}
+.trusts::after{content:"";position:absolute;right:-1px;bottom:-6px;border:5px solid transparent;border-left:8px solid var(--quiet);border-right:0}
+.nobody{grid-column:2/4;color:var(--soft)}
+.friend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.friend strong{min-width:88px}
+.choice{display:inline-flex;border:1.5px solid var(--quiet);border-radius:8px;overflow:hidden}
+.choice button{border:0;border-radius:0;padding:8px 12px;font-weight:500;font-size:14px}
+.choice button+button{border-left:1.5px solid var(--quiet)}
+.choice [aria-pressed=true]{background:var(--ink);color:var(--page);font-weight:600}
+.verdict{font-size:20px;font-weight:800;display:grid;grid-template-columns:26px 1fr;gap:0 8px;align-items:center}
+.verdict small{grid-column:2}
+.verdict svg{width:24px;height:24px}
+.crowd{margin-top:14px;border:2px dashed var(--quiet);border-radius:8px;padding:20px 24px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px 32px;align-items:center}
+.crowd .friend{margin-top:12px}
+.crowd .pile{gap:6px;margin-top:10px}
+.crowd .pile svg{width:20px;height:20px;fill:var(--quiet)}
+.crowd p{font-size:15px}
+.count{font-size:15px}.count b{display:block;font-size:20px;font-weight:800;margin:2px 0}
+.plain{max-width:70ch}
+.plain ul{padding-left:20px}.plain li{margin:8px 0}
+footer.wrap{border-top:1px solid var(--line);padding-top:22px;padding-bottom:44px;color:var(--soft);font-size:15px}
+@media(max-width:940px){
+ .flow{grid-template-columns:1fr}.arrow{transform:rotate(90deg);justify-self:center;height:22px}
+ .flow>div>p{min-height:0}.tray{min-height:110px}
+ .lane{grid-template-columns:1fr;gap:10px}.nobody{grid-column:auto}.trusts{text-align:left;border:0;padding:0}.trusts::after{display:none}.lane .arrow{display:none}
+ .crowd{grid-template-columns:1fr}
+}
+@media(max-width:600px){
+ .wrap{padding:0 14px}.stage{padding:0 14px 18px}.lanes,.crowd{padding-left:14px;padding-right:14px}
+ .steps li:last-child{margin-left:0}
+ .say{position:sticky;top:0;z-index:2;background:var(--panel);flex-direction:column;align-items:stretch;gap:12px;padding:16px 0 12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
+ .say p{font-size:15px;line-height:1.4}
+ .letter+.letter{display:none}
+ .inboxes{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.inbox{padding:4px;min-height:52px}.inbox small{font-size:11px}
+ .env{width:13px;height:9px}.pile{gap:2px}.tray .env{width:22px;height:15px}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="env" viewBox="0 0 17 12"><rect class="body" x=".75" y=".75" width="15.5" height="10.5" rx="1.5" style="fill:var(--fill)" stroke="currentColor"/><path class="flap" d="M1.5 2l7 5 7-5" fill="none" style="stroke:var(--flap)" stroke-width="1.2"/></symbol>
+<symbol id="arrow" viewBox="0 0 26 26"><path d="M0 10h13V3l13 10-13 10v-7H0z"/></symbol>
+<symbol id="ghost" viewBox="0 0 20 20"><path d="M2 5a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
+</defs></svg>
+
+<header class="wrap"><b>TrustNet</b><a href="https://github.com/piyush-1603/TrustNet">Code on GitHub</a></header>
+
+<main class="wrap">
+<section aria-labelledby="top">
+ <h1 id="top">A spam filter for open source projects</h1>
+ <p class="lead">Anyone can offer a code change to an open source project. That is called a <b>pull request</b>. Spammers abuse it: they send the same advert to dozens of projects at once. TrustNet looks across the projects, spots the pattern, and holds the spam until a person has checked it.</p>
+ <nav aria-label="Steps"><ol class="steps" id="steps"></ol></nav>
+ <div class="stage">
+  <div class="say"><div aria-live="polite"><h2 id="title"></h2><p id="why"></p></div><button class="go" id="go" type="button"></button></div>
+  <div class="flow">
+   <div>
+    <h3 id="sender"></h3><p id="sender-note"></p>
+    <div id="letters"></div>
+    <form class="controls" id="controls" hidden>
+     <label>Your advert<textarea id="message" maxlength="2000"></textarea></label>
+     <label>How to disguise it<select id="disguise">
+      <option value="same">No disguise, send exact copies</option>
+      <option value="hidden">Add invisible random words</option>
+      <option value="letters">Swap in look-alike letters</option>
+      <option value="noise">Add visible random words</option>
+      <option value="link">Reword it, keep the link</option>
+      <option value="reworded">Reword it, no link</option></select></label>
+     <div class="range"><label for="accounts">Fake accounts</label><output id="accounts-out"></output><input type="range" id="accounts"></div>
+     <div class="range"><label for="projects">Projects to hit</label><output id="projects-out"></output><input type="range" id="projects"></div>
+     <div class="range"><label for="hours">Send it all within</label><output id="hours-out"></output><input type="range" id="hours"></div>
+     <label class="check"><input type="checkbox" id="old">Use old accounts I bought</label>
+    </form>
+   </div>
+   <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
+   <div><h3>30 projects receive it</h3><p>Every box is one project's inbox.</p><div class="inboxes" id="inboxes"></div></div>
+   <svg class="arrow" aria-hidden="true"><use href="#arrow"/></svg>
+   <div><h3>TrustNet holds it</h3><p id="tray-note"></p><div class="tray" id="tray"><div class="pile" id="held"></div><p class="soft" id="empty"></p></div></div>
+  </div>
+  <ul class="legend" id="legend"></ul>
+ </div>
+</section>
+
+<section aria-labelledby="trust">
+ <h2 id="trust">Can you trust a stranger? Ask your friends</h2>
+ <p class="lead">Riya sends a pull request to three projects that have never met this person. Each project asks only the projects it <b>already trusts</b>, then makes up its own mind. Change what the others say and watch the answers.</p>
+ <div class="lanes" id="lanes"></div>
+ <div class="crowd">
+  <div><h3>10 fake projects, set up by one person</h3><p class="soft">Nobody trusts them. What do they say about Riya?</p>
+   <div class="friend"><span class="choice" id="fakes"></span></div><div class="pile" id="ghosts" aria-hidden="true"></div></div>
+  <div class="count" id="count" aria-live="polite"></div>
+ </div>
+</section>
+
+<section aria-labelledby="limits" class="plain">
+ <h2 id="limits">Is this real?</h2>
+ <ul>
+  <li>The detector is real. The code from GitHub runs in your browser when you try your own attack. The projects, people and messages are invented.</li>
+  <li>We also ran it on 4,827 real pull requests from 47 well-known projects, and it held none of them. Only 47 came from new accounts, though, and nobody has labelled which ones were spam.</li>
+  <li>TrustNet never rejects anyone. Whatever it holds waits for a person.</li>
+ </ul>
+ <p style="margin-top:14px"><a href="https://github.com/piyush-1603/TrustNet/blob/main/docs/ROADMAP.md">Read about the 34 bugs we found by attacking our own code</a></p>
+</section>
+</main>
+<footer class="wrap">Built by Team Sophons for Hacktoberfest 2026 Hack Day. What you type stays in your browser. Python runs here through Pyodide, loaded from jsDelivr.</footer>
+
+<script type="application/json" id="data">__DATA__</script>
+<script type="application/octet-stream" id="code">__CODE__</script>
+<script>
+const $ = id => document.getElementById(id), data = JSON.parse($('data').textContent);
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const picture = (name, cls) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#' + name); if (cls) s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true'); s.append(u); return s; };
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+// ---- the story: for every step, what you see before and after TrustNet looks ----
+const STORY = [
+  {id: 'burst', tab: 'The spam arrives', next: 'what if they hide it?',
+   before: r => [`${r.sent} spam messages just landed in ${r.hit} projects`, 'Each project sees only one or two of them, so nobody notices that it is an attack.'],
+   after: r => [`TrustNet caught all ${r.caught}`, `Seen together it is obvious: ${r.accounts} new accounts sent the same text to ${r.hit} projects within 2 hours. The ${r.others} normal pull requests were left alone.`]},
+  {id: 'hidden', tab: 'They hide it', next: 'what if they reword it?',
+   before: () => ['Now every copy contains different invisible words', 'To a computer these are 40 different texts. A person still sees the same advert.'],
+   after: r => [`Caught again, all ${r.caught}`, 'TrustNet compares only what a person can see, so invisible words change nothing.']},
+  {id: 'link', tab: 'They reword it', next: 'what if they slow down?',
+   before: () => ['Now the advert is written in 12 different ways', 'The words no longer match. But every copy still has to carry the link, or the spam is useless.'],
+   after: r => [`Caught again, all ${r.caught}`, 'Every copy leads to the same website, and that gives them away.']},
+  {id: 'slow', tab: 'They slow down', next: 'what about honest people?',
+   before: () => ['Now the same spam is spread over ten days', 'Only about four arrive per day, instead of 40 in two hours.'],
+   after: r => [`TrustNet missed all ${r.sent}`, 'This slowly, spam looks like normal traffic. Spam from old, bought accounts gets through as well. These are its known weak spots.']},
+  {id: 'workshop', tab: 'An honest class', next: 'try your own attack',
+   before: r => [`Now ${r.sent} students send their first pull request`, 'They are honest. Their teacher gave them the text, so every copy is the same.'],
+   after: r => [`TrustNet held all ${r.caught} students, by mistake`, 'From the outside, a class looks just like an attack. That is why TrustNet never rejects anyone: a person checks whatever it holds.']},
+];
+const OWN = STORY.length, SENDERS = {burst: '2 hours', hidden: '2 hours', link: '2 hours', slow: '10 days', workshop: '2 hours'};
+let step = 0, checked = false, own = data.presets[0].result;
+const preset = () => data.presets.find(p => p.id === STORY[step]?.id), current = () => step === OWN ? own : preset().result;
+
+function envelope(pr, honest) {
+  const e = picture('env', 'env ' + (!pr.sent ? 'normal' : honest ? 'student' : 'spam'));
+  const t = document.createElementNS('http://www.w3.org/2000/svg', 'title'); t.textContent = `${pr.title}, from ${pr.author}`; e.prepend(t); return e;
+}
+let moving = [];  // [envelope, inbox it lies in] for everything that TrustNet will hold
+function deal() {  // put every envelope into its project's inbox
+  const r = current(), honest = preset()?.honest;
+  moving = []; $('held').replaceChildren();
+  const piles = r.projects.map(() => make('div', null, 'pile'));
+  for (const pr of [...r.prs].sort((a, b) => a.sent - b.sent)) { const e = envelope(pr, honest); piles[pr.row].append(e); if (pr.held) moving.push(e); }
+  $('inboxes').replaceChildren(...piles.map((pile, i) => { const box = make('div', null, 'inbox'); box.append(make('small', `Project ${i + 1}`), pile); return box; }));
+}
+function hold(animate) {  // move the held envelopes to the tray; they fly there from where they were
+  const from = moving.map(e => e.getBoundingClientRect());
+  $('tray').classList.toggle('many', moving.length > 80); moving.forEach(e => e.after(picture('env', 'env left')));  // keep the gap, so that nothing jumps
+  $('held').append(...moving);
+  if (animate && !calm.matches) moving.forEach((e, i) => { const a = from[i], b = e.getBoundingClientRect();
+    e.animate([{transform: `translate(${a.x - b.x}px,${a.y - b.y}px) scale(${a.width / b.width})`, transformOrigin: '0 0'}, {transform: 'none', transformOrigin: '0 0'}],
+              {duration: 650, delay: Math.min(i * 14, 700), easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'backwards'}); });
+}
+function letters(r) {
+  $('letters').replaceChildren(...r.examples.map(x => { const card = make('div', null, 'letter'); card.append(make('b', x.title));
+    for (const part of x.body.split(/(<!--.*?-->|https?:\/\/\S+)/s)) if (part.trim()) card.append(part.startsWith('<!--') ? 'invisible: ' : '', make(part.startsWith('<!--') ? 'i' : part.startsWith('http') ? 'mark' : 'span', part.replace(/<!--\s*|\s*-->/g, '') + ' '));
+    return card; }));
+  const facts = make('ul', null, 'facts');
+  for (const [n, what] of [[r.accounts, preset().honest ? 'students' : 'new accounts'], [r.hit, 'projects'], [SENDERS[STORY[step].id], 'from first to last']]) { const li = make('li'); li.append(make('b', n), ' ' + what); facts.append(li); }
+  $('letters').append(facts);
+}
+function words() {
+  const r = current(), mine = step === OWN, honest = preset()?.honest, s = STORY[step];
+  const [title, why] = mine ? verdict(r) : checked ? s.after(r) : s.before(r);
+  $('title').textContent = title; $('why').textContent = why;
+  $('go').hidden = mine; if (!mine) $('go').textContent = checked ? 'Next: ' + s.next : 'Check with TrustNet';
+  $('sender').textContent = mine ? 'You are the spammer' : honest ? 'The students send this' : 'The spammer sends this';
+  $('sender-note').textContent = mine ? 'Every change is checked at once.' : `Two of ${r.sent} pull requests:`;
+  const done = checked || mine, count = r.caught + r.wrong;
+  $('tray-note').textContent = done ? `${count} waiting for a person to check` : 'Not checked yet';
+  $('empty').textContent = done ? (count ? '' : 'Nothing was held.') : 'Suspicious pull requests will be moved here.';
+  $('tray').classList.toggle('full', done && count > 0);
+  $('legend').replaceChildren(...[['normal', 'Normal pull request'], honest ? ['student', 'From a student'] : ['spam', mine ? 'Your spam' : 'Spam']].map(([cls, text]) => { const li = make('li'); li.append(picture('env', 'env ' + cls), text); return li; }));
+  document.querySelectorAll('#steps button').forEach((b, i) => i === step ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current'));
+}
+function verdict(r) {
+  const wrong = r.wrong ? ` It also held ${r.wrong} honest ones.` : '';
+  if (r.caught === r.sent) return [`You lost. TrustNet caught all ${r.sent}`, `${r.evidence.join('. ')}.${wrong}`];
+  return [r.caught ? `TrustNet caught ${r.caught} of your ${r.sent}` : `You won. All ${r.sent} got through`, r.missed + wrong];
+}
+function open(i) {
+  step = i; checked = false; $('controls').hidden = i !== OWN; $('letters').hidden = i === OWN;
+  if (i !== OWN) letters(current());
+  deal(); if (i === OWN) { hold(false); start(); } words();
+  if (i === OWN && !ready) say();
+  document.querySelectorAll('#steps button')[i].scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
+$('go').onclick = () => { if (checked) { open(step + 1); if ($('steps').getBoundingClientRect().top < 0) $('steps').scrollIntoView(); return; } checked = true; hold(true); words(); start(); };
+[...STORY.map(s => s.tab), 'Try your own attack'].forEach((text, i) => { const li = make('li'), b = make('button', i === OWN ? text : `${i + 1}. ${text}`); b.type = 'button'; b.onclick = () => open(i); li.append(b); $('steps').append(li); });
+
+// ---- your own attack ----
+const HOURS = [1, 2, 6, 10, 24, 48, 72, 120, 240], NUMBERS = ['accounts', 'projects'];
+function labels() {
+  for (const n of NUMBERS) $(n + '-out').textContent = $(n).value;
+  const h = HOURS[$('hours').value]; $('hours-out').textContent = h === 1 ? '1 hour' : h < 48 ? h + ' hours' : h / 24 + ' days';
+  $('message').disabled = ['link', 'reworded'].includes($('disguise').value);  // these use 12 prepared wordings
+}
+for (const n of NUMBERS) { [$(n).min, $(n).max] = data.limits[n]; $(n).value = data.default[n]; }
+$('hours').max = HOURS.length - 1; $('hours').value = HOURS.indexOf(data.default.hours); $('message').value = data.default.message; labels();
+const settings = () => ({message: $('message').value, disguise: $('disguise').value, hours: HOURS[$('hours').value], old: $('old').checked,
+                         ...Object.fromEntries(NUMBERS.map(n => [n, +$(n).value]))});
+
+// ---- Python, in a worker so that the page never freezes ----
+let worker, ready = false, failed = false, busy = false, wanted = null, sentNow = 0, timer, slow;
+const note = text => { if (step === OWN) $('sender-note').textContent = text; };
+const say = () => note(failed ? 'The detector could not be loaded, so these controls do nothing. Reload the page to try again.' : ready ? 'Every change is checked at once.' : 'Loading the detector, a few seconds…');
+function start() {  // called at the first click, so that people who only look download nothing extra
+  if (worker) return;
+  const source = `import {loadPyodide} from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
+    let answer;
+    onmessage = async ({data}) => {
+      try {
+        if (data.code) {
+          const py = await loadPyodide(); await py.loadPackage('numpy', {messageCallback() {}});
+          py.unpackArchive(Uint8Array.from(atob(data.code), c => c.charCodeAt(0)).buffer, 'zip', {extractDir: '/demo'});
+          answer = py.runPython("import sys; sys.path.insert(0, '/demo'); import standins; standins.install(); import engine; engine.answer");
+          postMessage({ready: true});
+        } else postMessage({id: data.id, result: JSON.parse(answer(data.request))});
+      } catch (error) { postMessage({error: String(error)}); }
+    };`;
+  // A data address instead of a blob: Chrome refuses blob modules when the page is opened from disk.
+  worker = new Worker('data:text/javascript,' + encodeURIComponent(source), {type: 'module'});
+  worker.onerror = () => fail('could not start');
+  worker.onmessage = ({data: m}) => {
+    if (m.error) return fail(m.error);
+    if (m.ready) { ready = true; performance.mark('python-ready'); }
+    else { busy = false; clearTimeout(slow); if (m.id === sentNow) { own = m.result; if (step === OWN) { deal(); hold(false); words(); } } }
+    say(); next();
+  };
+  worker.postMessage({code: $('code').textContent.trim()});
+}
+function fail(reason) { console.error('TrustNet demo:', reason); failed = true; worker.terminate(); say(); }
+function next() {
+  if (!ready || busy || !wanted) return;
+  busy = true; slow = setTimeout(() => note('Checking every pull request…'), 400);
+  worker.postMessage({id: sentNow, request: JSON.stringify(wanted)}); wanted = null;
+}
+$('controls').addEventListener('input', () => { labels(); clearTimeout(timer); timer = setTimeout(() => { wanted = settings(); sentNow++; next(); }, 120); });
+$('controls').addEventListener('submit', event => event.preventDefault());
+
+// ---- Riya: every combination was worked out by the trust engine when the page was built ----
+const VERDICT = {ACCEPT: ['Accept', 'Review it as usual', 'M-7 0-2 5 7-6'], HOLD: ['Hold', 'Wait until a person has checked', 'M-7 0H7'], PROVISIONAL: ['Not sure', 'Unknown person, take a look first', 'M-4-4a4 4 0 1 1 5 4q-1 .5-1 2M0 7v.1']};
+const LANES = [
+  {viewer: 'web-framework', friend: 'http-client', claim: 'vouch', yes: 'Riya does good work', start: true},
+  {viewer: 'image-tools', friend: 'docs-site', claim: 'denounce', yes: 'Riya sent us spam', start: true},
+  {viewer: 'new-project'},
+];
+const said = {vouch: true, denounce: true, fakes: ''};
+function choice(box, options, get, set) {
+  box.replaceChildren(...options.map(([value, text]) => { const b = make('button', text); b.type = 'button'; b.value = value; b.onclick = () => { set(value); riya(); }; return b; }));
+  return () => box.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(options[i][0] === get())));
+}
+const refresh = [];
+for (const lane of LANES) {
+  const row = make('div', null, 'lane'), who = make('div', lane.viewer, 'who'), middle = make('div', null, 'friend');
+  who.append(make('small', 'decides about Riya')); row.append(who, make('div', lane.friend ? 'trusts' : 'trusts nobody yet', lane.friend ? 'trusts' : 'nobody'));
+  if (lane.friend) { row.append(middle); const box = make('span', null, 'choice'); middle.append(make('strong', lane.friend), box);
+    refresh.push(choice(box, [[true, `“${lane.yes}”`], [false, 'says nothing']], () => said[lane.claim], v => said[lane.claim] = v)); }
+  lane.out = make('div', null, 'verdict'); lane.out.setAttribute('aria-live', 'polite'); row.append(picture('arrow', 'arrow'), lane.out); $('lanes').append(row);
+}
+refresh.push(choice($('fakes'), [['', 'say nothing'], ['fake-vouch', '“Riya is great”'], ['fake-denounce', '“Riya is a spammer”']], () => said.fakes, v => said.fakes = v));
+$('ghosts').append(...Array.from({length: 10}, () => picture('ghost')));
+function sign(decision) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  s.setAttribute('viewBox', '-10 -10 20 20'); s.setAttribute('aria-hidden', 'true');
+  for (const [k, v] of Object.entries({d: VERDICT[decision][2], fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'})) path.setAttribute(k, v);
+  s.append(path); return s;
+}
+function riya() {
+  refresh.forEach(f => f());
+  const {votes, answers} = data.trust[[said.vouch && 'vouch', said.denounce && 'denounce', said.fakes].filter(Boolean).sort().join(',')];
+  for (const lane of LANES) { const d = answers[lane.viewer]; lane.out.replaceChildren(sign(d), make('span', VERDICT[d][0]), make('small', VERDICT[d][1])); }
+  const good = (said.vouch ? 1 : 0) + (said.fakes === 'fake-vouch' ? 10 : 0), bad = (said.denounce ? 1 : 0) + (said.fakes === 'fake-denounce' ? 10 : 0);
+  $('count').replaceChildren(make('span', said.fakes ? 'The three answers above did not change. If every project simply had one vote:' : 'If every project simply had one vote:', 'soft'),
+    make('b', `${good} for, ${bad} against: ${VERDICT[votes][0].toLowerCase()}`),
+    make('span', said.fakes ? 'One person with ten fake projects would decide for everybody.' : 'Now let the fake projects speak.', 'soft'));
+}
+
+open(0); riya();
+</script>
+</body>
+</html>

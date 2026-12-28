@@ -19,11 +19,11 @@ def item(number, author, title="Fix a bug", hours_ago=1, repo="me/app", associat
 
 
 class Fake:
-    """files: {(repo, path): text}; ages: {login: days}. `broken` lists API path prefixes that fail."""
+    """files: {(repo, path): text}; ages: {login: days}; repos: {repo: id}. `broken` lists API path prefixes that fail."""
 
-    def __init__(self, pr, files=None, ages=None, search=(), pulls=None, broken=()):
+    def __init__(self, pr, files=None, ages=None, search=(), pulls=None, broken=(), repos=None):
         self.pr, self.files, self.ages, self.search = pr, files or {}, ages or {}, list(search)
-        self.pulls, self.broken, self.read = pulls or {}, broken, []
+        self.pulls, self.broken, self.repos, self.read = pulls or {}, broken, repos or {}, []
 
     def json(self, path, **params):
         if path.startswith(tuple(self.broken)) and self.broken:
@@ -35,6 +35,9 @@ class Fake:
             return {"created_at": (NOW - timedelta(days=days)).isoformat()}
         if path.endswith("/pulls"):
             return self.pulls.get(path[len("repos/"):-len("/pulls")], [])
+        if path.startswith("repos/") and "/pulls/" not in path:
+            rid = self.repos.get(path[len("repos/"):])
+            return None if rid is None else {"id": rid}
         return self.pr
 
     def file(self, repo, path):
@@ -224,3 +227,32 @@ def test_client_errors_are_errors_and_404_is_none(monkeypatch):
     assert client.file("a/b", "f") == "alice"
     monkeypatch.setattr(client.session, "get", lambda *a, **k: Answer(404))
     assert client.json("users/x") is None and client.file("a/b", "f") is None
+
+
+def test_pinned_repository_id_blocks_impersonation_after_rename():
+    pinned = json.dumps({"trusts": [{"project": "a/lib", "weight": 1.0, "id": 12345}]})
+    files = {("me/app", CONFIG): pinned, ("a/lib", VOUCHED): "alice\n"}
+    ok, _, warnings = judge(Fake(item(7, "alice"), files, repos={"a/lib": 12345}))
+    assert ok.decision == "ACCEPT" and warnings == []
+
+    renamed, _, warnings = judge(Fake(item(7, "alice"), files, repos={"a/lib": 99999}))
+    assert renamed.decision == "PROVISIONAL" and "possible rename" in warnings[0]
+
+    missing, _, warnings = judge(Fake(item(7, "alice"), files, repos={}))
+    assert missing.decision == "PROVISIONAL" and "does not match expected 12345" in warnings[0]
+
+
+def test_conflicting_or_invalid_repository_ids_are_rejected():
+    files = {
+        ("me/app", CONFIG): trusts(a_lib=1.0, b_lib=1.0),
+        ("a/lib", CONFIG): json.dumps({"trusts": [{"project": "c/lib", "weight": 1.0, "id": 111}]}),
+        ("b/lib", CONFIG): json.dumps({"trusts": [{"project": "c/lib", "weight": 1.0, "id": 222}]}),
+        ("c/lib", VOUCHED): "alice\n",
+    }
+    decision, _, warnings = judge(Fake(item(7, "alice"), files, repos={"c/lib": 111}))
+    assert decision.decision == "PROVISIONAL" and "disagree on repository id" in warnings[0]
+
+    for bad_id in ("123", 0, -1, True):
+        bad = json.dumps({"trusts": [{"project": "a/lib", "weight": 1.0, "id": bad_id}]})
+        _, _, warnings = judge(Fake(item(7, "alice"), {("me/app", CONFIG): bad}))
+        assert "positive integer" in warnings[0]

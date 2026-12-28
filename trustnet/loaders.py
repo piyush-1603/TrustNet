@@ -144,7 +144,10 @@ def parse_project(data, source):
         weight = row.get("weight")
         if not _number(weight) or not 0 <= weight <= 1:
             raise ValueError(f"{where}: 'weight' must be a number from 0 to 1")
-        trusts.append(Trust(project=_text(row, "project", where), weight=weight))
+        rid = row.get("id")
+        if rid is not None and (isinstance(rid, bool) or not isinstance(rid, int) or rid <= 0):
+            raise ValueError(f"{where}: 'id' must be a positive integer")
+        trusts.append(Trust(project=_text(row, "project", where), weight=weight, repo_id=rid))
     for i, row in enumerate(_rows(data.get("vouches", []), f"{source}: vouches")):
         where = f"{source}: vouches[{i}]"
         vouches.append(Vouch(handle=_handle(row, "handle", where), date=_time(row, "date", where),

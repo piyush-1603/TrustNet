@@ -38,9 +38,10 @@ def is_link(value):
 
 @dataclass
 class Trust:
-    """A project's trust in another project: weight 0..1."""
+    """A project's trust in another project: weight 0..1, optional GitHub repository id."""
     project: str
     weight: float
+    repo_id: int = None
 
 
 @dataclass
