@@ -126,6 +126,23 @@ def _read_project(client, repo, warnings):
     return project, advisory
 
 
+def _verify_repo_id(client, repo, projects, warnings):
+    """When any trusted project pins a GitHub repository number for `repo`, verify it matches."""
+    expected = {e.repo_id for p in projects.values() for e in p.trusts if e.project == repo and e.repo_id is not None}
+    if not expected:
+        return True
+    if len(expected) > 1:
+        warnings.append(f"{repo}: skipped: trusted projects disagree on repository id ({sorted(expected)})")
+        return False
+    want = next(iter(expected))
+    info = client.json(f"repos/{repo}")
+    actual = info.get("id") if isinstance(info, dict) else None
+    if actual != want:
+        warnings.append(f"{repo}: skipped: repository id {actual!r} does not match expected {want} (possible rename)")
+        return False
+    return True
+
+
 def read_network(client, viewer, policy=None):
     """Follow trust links outward from `viewer`. Returns (projects, advisories, warnings).
 
@@ -143,6 +160,9 @@ def read_network(client, viewer, policy=None):
             return projects, advisories, warnings
         repo = min(unread, key=lambda pid: (-trusted[pid][0], pid))
         try:
+            if not _verify_repo_id(client, repo, projects, warnings):
+                failed.add(repo)
+                continue
             projects[repo], advisory = _read_project(client, repo, warnings)
         except GitHubError as exc:
             if repo == viewer:
